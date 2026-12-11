@@ -23,10 +23,20 @@ import { RekapitulasiView } from './components/rekap/RekapitulasiView';
 import { UsersAndSyncView } from './components/users/UsersAndSyncView';
 import { AuditLogView } from './components/audit/AuditLogView';
 import { DiakoniaView } from './components/diakonia/DiakoniaView';
-import { Menu, X } from 'lucide-react';
+import { SheetsPushConfirmModal } from './components/users/SheetsPushConfirmModal';
+import { DriveSyncConfirmModal, DriveDeleteConfirmModal } from './components/users/DriveConfirmModals';
+import { AutoRepairMigrateModal } from './components/users/AutoRepairMigrateModal';
+import { Menu, X, ShieldAlert, Clock, LogOut } from 'lucide-react';
 
 const MainLayout: React.FC = () => {
-  const { currentUser, activeMenu, resetAllData } = useApp();
+  const {
+    currentUser,
+    activeMenu,
+    resetAllData,
+    idleWarningSeconds,
+    resetIdleTimer,
+    logout,
+  } = useApp();
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
@@ -134,6 +144,14 @@ const MainLayout: React.FC = () => {
       {/* Global Toast Container */}
       <ToastContainer />
 
+      {/* Google Sheets Write Confirmation Modal */}
+      <SheetsPushConfirmModal />
+
+      {/* Google Drive Batch Upload & Delete Confirmation Modals */}
+      <DriveSyncConfirmModal />
+      <DriveDeleteConfirmModal />
+      <AutoRepairMigrateModal />
+
       {/* Login Modal (if logged out) */}
       <LoginModal />
 
@@ -148,6 +166,59 @@ const MainLayout: React.FC = () => {
         confirmButtonText="Ya, Reset Semua Data Sekarang"
         isDestructive={true}
       />
+
+      {/* Auto-Logout Idle Session Countdown Warning Modal */}
+      {idleWarningSeconds !== null && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+          <div className="bg-white dark:bg-[#121216] rounded-2xl max-w-md w-full shadow-2xl border-2 border-amber-500/70 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="px-6 py-4 bg-[#0a0a0d] border-b border-amber-500/30 flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center text-amber-400 shrink-0">
+                <ShieldAlert className="w-5 h-5" />
+              </div>
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-widest text-amber-400">
+                  Keamanan Sesi Otomatis
+                </span>
+                <h3 className="text-sm font-bold text-white">
+                  Sesi Anda Akan Segera Berakhir
+                </h3>
+              </div>
+            </div>
+
+            <div className="p-6 space-y-4 text-center">
+              <div className="inline-flex items-center justify-center w-20 h-20 rounded-full bg-amber-50 dark:bg-amber-950/40 border-4 border-amber-400 text-amber-700 dark:text-amber-300 font-mono text-2xl font-black">
+                {idleWarningSeconds}s
+              </div>
+
+              <p className="text-xs sm:text-sm text-slate-700 dark:text-zinc-300 leading-relaxed">
+                Tidak ada aktivitas terdeteksi pada sistem. Demi keamanan database jemaat, Anda akan otomatis dikeluarkan dalam{' '}
+                <strong className="text-amber-600 dark:text-amber-400 font-mono">
+                  {idleWarningSeconds} detik
+                </strong>.
+              </p>
+
+              <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={resetIdleTimer}
+                  className="w-full sm:w-auto flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-sm transition-colors"
+                >
+                  <Clock className="w-4 h-4" />
+                  <span>Tetap Masuk (Lanjutkan Sesi)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => logout(false)}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 transition-colors"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>Keluar</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

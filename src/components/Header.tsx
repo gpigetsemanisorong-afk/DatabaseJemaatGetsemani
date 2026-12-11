@@ -8,13 +8,16 @@ import {
   UserCheck,
   BookOpen,
   Database,
-  CheckCircle,
   HelpCircle,
   X,
   Sun,
   Moon,
+  ExternalLink,
+  Wand2,
 } from 'lucide-react';
 import { GlobalSearchBar } from './GlobalSearchBar';
+import { GoogleSignInButton } from './users/GoogleSignInButton';
+import { getSpreadsheetUrl } from '../services/googleSheetsDirect';
 
 export const Header: React.FC = () => {
   const {
@@ -30,7 +33,19 @@ export const Header: React.FC = () => {
     kunjungan,
     inventaris,
     mutasi,
-    setActiveMenu,
+    diakonia,
+    auditLogs,
+    pendingSyncCount,
+    pushToGoogleSheets,
+    autoSyncEnabled,
+    setAutoSyncEnabled,
+    openGoogleSheetsSettings,
+    googleUser,
+    googleNeedsAuth,
+    connectedSpreadsheetId,
+    connectedSpreadsheetTitle,
+    signInGoogleSheets,
+    setAutoRepairModalOpen,
   } = useApp();
   const [currentTime, setCurrentTime] = useState<Date>(new Date());
   const [showSyncInfoModal, setShowSyncInfoModal] = useState(false);
@@ -156,16 +171,59 @@ export const Header: React.FC = () => {
           {/* Sync Button & Info Modal Trigger */}
           <div className="flex items-center gap-1">
             <button
-              onClick={syncData}
+              onClick={() => {
+                if (googleNeedsAuth || !connectedSpreadsheetId) {
+                  setShowSyncInfoModal(true);
+                } else if (pendingSyncCount > 0) {
+                  pushToGoogleSheets();
+                } else {
+                  syncData();
+                }
+              }}
               disabled={isLoading}
-              title={lastSync ? `Terakhir sinkron: ${new Date(lastSync).toLocaleTimeString('id-ID')}` : 'Sinkronkan Google Sheets'}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-800 dark:text-zinc-200 bg-zinc-100 hover:bg-zinc-200 dark:bg-[#141418] dark:hover:bg-[#1c1c22] border border-amber-900/15 dark:border-amber-500/20 transition-colors"
+              title={
+                googleNeedsAuth
+                  ? 'Masuk dengan Google & hubungkan Google Sheets'
+                  : !connectedSpreadsheetId
+                  ? 'Hubungkan atau buat Google Spreadsheet baru'
+                  : pendingSyncCount > 0
+                  ? `${pendingSyncCount} perubahan lokal belum terkirim ke Google Sheets — Klik untuk kirim sekarang`
+                  : lastSync
+                  ? `Terakhir sinkron: ${new Date(lastSync).toLocaleTimeString('id-ID')}`
+                  : 'Sinkronkan Google Sheets'
+              }
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                googleNeedsAuth || !connectedSpreadsheetId
+                  ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-800 dark:text-emerald-300 border-emerald-500/40'
+                  : pendingSyncCount > 0
+                  ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 border-amber-500/40'
+                  : 'text-zinc-800 dark:text-zinc-200 bg-zinc-100 hover:bg-zinc-200 dark:bg-[#141418] dark:hover:bg-[#1c1c22] border-amber-900/15 dark:border-amber-500/20'
+              }`}
             >
               <RefreshCw className={`w-3.5 h-3.5 text-amber-600 dark:text-amber-400 ${isLoading ? 'animate-spin' : ''}`} />
-              <span className="hidden xl:inline text-[11px]">
-                {isLoading ? 'Sinkronisasi...' : 'Sinkron Sheets'}
+              <span className="hidden md:inline text-[11px]">
+                {isLoading
+                  ? 'Sinkronisasi...'
+                  : googleNeedsAuth || !connectedSpreadsheetId
+                  ? 'Hubungkan Sheets'
+                  : pendingSyncCount > 0
+                  ? `Kirim (${pendingSyncCount})`
+                  : 'Sinkron Sheets'}
               </span>
-              <span className="w-2 h-2 rounded-full bg-emerald-500 dark:bg-emerald-400 shadow-xs" title="Tersambung" />
+              {pendingSyncCount > 0 ? (
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-amber-500 text-zinc-950 font-mono">
+                  {pendingSyncCount}
+                </span>
+              ) : (
+                <span
+                  className={`w-2 h-2 rounded-full shadow-xs ${
+                    googleNeedsAuth || !connectedSpreadsheetId
+                      ? 'bg-amber-500 animate-pulse'
+                      : 'bg-emerald-500 dark:bg-emerald-400'
+                  }`}
+                  title={googleNeedsAuth ? 'Belum Sign in with Google' : 'Tersambung & Sinkron'}
+                />
+              )}
             </button>
 
             <button
@@ -188,7 +246,7 @@ export const Header: React.FC = () => {
               </div>
 
               <button
-                onClick={logout}
+                onClick={() => logout(false)}
                 title="Keluar dari akun"
                 className="p-1.5 text-zinc-500 dark:text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors"
                 aria-label="Logout"
@@ -218,17 +276,53 @@ export const Header: React.FC = () => {
             </div>
 
             <div className="p-5 space-y-4 text-xs">
-              <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-slate-700">Status Endpoint Apps Script:</span>
-                  <span className="font-bold text-emerald-700 flex items-center gap-1">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                    Online & Terhubung
-                  </span>
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-700">Metode Koneksi Aktif:</span>
+                  {connectedSpreadsheetId && !googleNeedsAuth ? (
+                    <span className="font-bold text-emerald-700 flex items-center gap-1">
+                      <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                      Google Sheets API ({googleUser?.email || 'Terhubung'})
+                    </span>
+                  ) : (
+                    <span className="font-bold text-amber-700 flex items-center gap-1">
+                      <span className="w-2 h-2 rounded-full bg-amber-500" />
+                      {connectedSpreadsheetId ? 'Perlu Sign in with Google' : 'Apps Script / Belum Terhubung Langsung'}
+                    </span>
+                  )}
                 </div>
-                <div className="text-[11px] text-slate-500 truncate font-mono">
-                  GET_ALL & ADD/UPDATE/DELETE aktif
-                </div>
+
+                {connectedSpreadsheetId ? (
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-slate-600 truncate pr-2">
+                      Spreadsheet: <strong>{connectedSpreadsheetTitle || connectedSpreadsheetId}</strong>
+                    </span>
+                    <a
+                      href={getSpreadsheetUrl(connectedSpreadsheetId)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-bold text-emerald-700 hover:underline shrink-0"
+                    >
+                      <span>Buka Sheet</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+                ) : (
+                  <div className="text-[11px] text-slate-500">
+                    Hubungkan akun Google Anda untuk menyinkronkan ke Google Sheets secara langsung tanpa edit Apps Script.
+                  </div>
+                )}
+
+                {googleNeedsAuth && (
+                  <div className="pt-1 flex justify-start">
+                    <GoogleSignInButton
+                      onClick={signInGoogleSheets}
+                      disabled={isLoading}
+                      label="Sign in with Google"
+                    />
+                  </div>
+                )}
+
                 {lastSync && (
                   <div className="text-[11px] text-slate-500 font-mono">
                     Terakhir Sinkron: {new Date(lastSync).toLocaleString('id-ID')}
@@ -246,7 +340,7 @@ export const Header: React.FC = () => {
                     <span className="font-mono text-emerald-700 font-bold">{users.length} akun</span>
                   </div>
                   <div className="p-2.5 flex items-center justify-between bg-white">
-                    <span>2. Sheet <strong>Jemaat</strong> (Data Jemaat & NKK)</span>
+                    <span>2. Sheet <strong>Jemaat</strong> (Biodata, Mutasi & Pas Foto)</span>
                     <span className="font-mono text-slate-800 font-bold">{jemaat.length} jiwa</span>
                   </div>
                   <div className="p-2.5 flex items-center justify-between bg-white">
@@ -261,7 +355,35 @@ export const Header: React.FC = () => {
                     <span>5. Sheet <strong>Mutasi</strong> (Peristiwa Jemaat)</span>
                     <span className="font-mono text-slate-800 font-bold">{mutasi.length} riwayat</span>
                   </div>
+                  <div className="p-2.5 flex items-center justify-between bg-white">
+                    <span>6. Sheet <strong>Diakonia_Penyaluran</strong></span>
+                    <span className="font-mono text-slate-800 font-bold">{diakonia.length} penyaluran</span>
+                  </div>
+                  <div className="p-2.5 flex items-center justify-between bg-white">
+                    <span>7. Sheet <strong>Audit_Logs</strong> (Riwayat Admin)</span>
+                    <span className="font-mono text-slate-800 font-bold">{auditLogs.length} log</span>
+                  </div>
                 </div>
+              </div>
+
+              <div className="flex items-center justify-between p-3 bg-slate-50 border border-slate-200 rounded-xl">
+                <div>
+                  <div className="font-bold text-slate-800">Auto-Sync Berkala (Setiap 5 Menit)</div>
+                  <div className="text-[11px] text-slate-500">
+                    {pendingSyncCount > 0
+                      ? `${pendingSyncCount} perubahan lokal siap dikirim ke Google Sheets`
+                      : 'Seluruh perubahan lokal telah tersinkron'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAutoSyncEnabled(!autoSyncEnabled)}
+                  className={`px-3 py-1 rounded-lg text-[11px] font-bold transition-colors ${
+                    autoSyncEnabled ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  {autoSyncEnabled ? 'Aktif' : 'Nonaktif'}
+                </button>
               </div>
 
               <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-900 leading-relaxed text-[11px]">
@@ -278,11 +400,21 @@ export const Header: React.FC = () => {
                 <button
                   onClick={() => {
                     setShowSyncInfoModal(false);
-                    setActiveMenu('kelola-users');
+                    setAutoRepairModalOpen(true);
+                  }}
+                  className="px-3.5 py-2 text-xs font-bold text-slate-950 bg-emerald-400 hover:bg-emerald-300 rounded-lg transition-colors flex items-center gap-1.5"
+                >
+                  <Wand2 className="w-3.5 h-3.5" />
+                  <span>Perbaiki &amp; Pindahkan Otomatis</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setShowSyncInfoModal(false);
+                    openGoogleSheetsSettings();
                   }}
                   className="px-3.5 py-2 text-xs font-semibold text-amber-300 bg-[#0a0a0d] border border-amber-500/35 hover:bg-zinc-900 rounded-lg transition-colors"
                 >
-                  Diagnostik & Kelola User
+                  Pengaturan Sheets &amp; Drive
                 </button>
                 <button
                   onClick={async () => {
@@ -292,7 +424,7 @@ export const Header: React.FC = () => {
                   disabled={isLoading}
                   className="px-4 py-2 text-xs font-semibold text-slate-950 bg-amber-500 hover:bg-amber-400 rounded-lg"
                 >
-                  {isLoading ? 'Menyinkronkan...' : 'Sinkronkan Sekarang'}
+                  {isLoading ? 'Menyinkronkan...' : 'Tarik dari Sheets'}
                 </button>
               </div>
             </div>

@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { Jemaat, SektorName, WadahKategorial, StatusKeanggotaan } from '../../types';
 import { JemaatFormModal } from './JemaatFormModal';
 import { JemaatProfileModal } from './JemaatProfileModal';
+import { ImportJemaatModal } from './ImportJemaatModal';
 import { exportJemaatToExcel, exportJemaatToCSV } from '../../services/exportService';
 import { DualConfirmModal } from '../DualConfirmModal';
 import {
@@ -21,6 +22,7 @@ import {
   UserX,
   Bell,
   CheckCircle2,
+  Upload,
 } from 'lucide-react';
 
 export const DataJemaatView: React.FC = () => {
@@ -52,6 +54,7 @@ export const DataJemaatView: React.FC = () => {
 
   // Modal states
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [editingJemaat, setEditingJemaat] = useState<Jemaat | null>(null);
   const [viewingProfileJemaat, setViewingProfileJemaat] = useState<Jemaat | null>(null);
 
@@ -164,13 +167,24 @@ export const DataJemaatView: React.FC = () => {
           </button>
 
           {canEditJemaat && (
-            <button
-              onClick={handleOpenAdd}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-950 bg-amber-500 hover:bg-amber-400 shadow-xs transition-colors"
-            >
-              <UserPlus className="w-4 h-4" />
-              <span>Tambah Jemaat</span>
-            </button>
+            <>
+              <button
+                onClick={() => setIsImportModalOpen(true)}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition-colors"
+                title="Impor banyak data jemaat sekaligus dari file Excel (.xlsx) atau CSV"
+              >
+                <Upload className="w-4 h-4" />
+                <span>Impor Excel / CSV</span>
+              </button>
+
+              <button
+                onClick={handleOpenAdd}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-950 bg-amber-500 hover:bg-amber-400 shadow-xs transition-colors"
+              >
+                <UserPlus className="w-4 h-4" />
+                <span>Tambah Jemaat</span>
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -538,6 +552,12 @@ export const DataJemaatView: React.FC = () => {
         isOpen={isFormModalOpen}
         onClose={() => setIsFormModalOpen(false)}
         initialData={editingJemaat}
+      />
+
+      {/* Bulk Excel/CSV Import Modal */}
+      <ImportJemaatModal
+        isOpen={isImportModalOpen}
+        onClose={() => setIsImportModalOpen(false)}
       />
 
       {/* Delete Confirmation Modal */}

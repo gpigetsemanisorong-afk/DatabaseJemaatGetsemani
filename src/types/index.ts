@@ -109,6 +109,7 @@ export interface Jemaat {
   email: string;
   alamat: string;
   keterangan?: string;
+  fotoUrl?: string;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -171,6 +172,29 @@ export interface Mutasi {
   nkkBaru?: string;
   jenisMutasi: JenisMutasi;
   keterangan: string;
+  createdAt?: string;
+}
+
+export type KategoriBantuanDiakonia =
+  | 'Sembako / Paket Kasih'
+  | 'Dana Kedukaan'
+  | 'Beasiswa / Pendidikan'
+  | 'Bantuan Medis / Kesehatan'
+  | 'Bantuan Disabilitas / Lansia'
+  | 'Bantuan Khusus Lainnya';
+
+export interface DiakoniaPenyaluran {
+  id: string;
+  tanggal: string; // YYYY-MM-DD
+  jemaatId: string;
+  nikPenerima: string;
+  namaPenerima: string;
+  sektor: SektorName;
+  unit: UnitName;
+  kategoriBantuan: KategoriBantuanDiakonia;
+  nilaiAtauPaket: string;
+  penanggungJawab: string;
+  keterangan?: string;
   createdAt?: string;
 }
 

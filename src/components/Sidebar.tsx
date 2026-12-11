@@ -34,6 +34,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenResetModal }) => {
     users,
     canReset,
     currentUser,
+    usersSyncTab,
+    setUsersSyncTab,
+    googleNeedsAuth,
+    connectedSpreadsheetId,
   } = useApp();
 
   // Collapsible submenus
@@ -319,25 +323,55 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenResetModal }) => {
           )}
         </div>
 
-        {/* 8. MANAJEMEN USER & GOOGLE SHEETS */}
+        {/* 8. MANAJEMEN USER (RBAC) */}
         <button
-          onClick={() => setActiveMenu('kelola-users')}
+          onClick={() => {
+            setUsersSyncTab('users');
+            setActiveMenu('kelola-users');
+          }}
           className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-all ${
-            activeMenu === 'kelola-users' ? activeMainBtn : inactiveMainBtn
+            activeMenu === 'kelola-users' && usersSyncTab === 'users' ? activeMainBtn : inactiveMainBtn
           }`}
         >
           <div className="flex items-center gap-3">
             <ShieldCheck className="w-4 h-4 shrink-0" />
-            <span>User & Google Sheets</span>
+            <span>Manajemen User</span>
           </div>
           <span
             className={`text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded ${
-              activeMenu === 'kelola-users'
+              activeMenu === 'kelola-users' && usersSyncTab === 'users'
                 ? 'bg-zinc-950/20 text-zinc-950 font-bold'
                 : 'bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-amber-300/80 border border-amber-500/20'
             }`}
           >
             {users.length}
+          </span>
+        </button>
+
+        {/* 8.5 SINKRONISASI GOOGLE SHEETS */}
+        <button
+          onClick={() => {
+            setUsersSyncTab('sync');
+            setActiveMenu('kelola-users');
+          }}
+          className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-all ${
+            activeMenu === 'kelola-users' && usersSyncTab === 'sync' ? activeMainBtn : inactiveMainBtn
+          }`}
+        >
+          <div className="flex items-center gap-3">
+            <FileSpreadsheet className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <span>Sheets &amp; Drive</span>
+          </div>
+          <span
+            className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+              activeMenu === 'kelola-users' && usersSyncTab === 'sync'
+                ? 'bg-zinc-950/20 text-zinc-950'
+                : googleNeedsAuth || !connectedSpreadsheetId
+                ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30'
+                : 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
+            }`}
+          >
+            {googleNeedsAuth || !connectedSpreadsheetId ? 'Hubungkan' : 'Aktif'}
           </span>
         </button>
 

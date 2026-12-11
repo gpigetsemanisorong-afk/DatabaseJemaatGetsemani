@@ -1,4 +1,5 @@
-import { Jemaat, User, KunjunganPastoral, Inventaris, Mutasi } from '../types';
+import { Jemaat, User, KunjunganPastoral, Inventaris, Mutasi, DiakoniaPenyaluran } from '../types';
+import type { AuditLog } from '../components/audit/AuditLogView';
 import {
   INITIAL_USERS,
   INITIAL_JEMAAT,
@@ -17,6 +18,7 @@ const STORAGE_KEYS = {
   KUNJUNGAN: 'gpi_getsemani_kunjungan_v1',
   INVENTARIS: 'gpi_getsemani_inventaris_v1',
   MUTASI: 'gpi_getsemani_mutasi_v1',
+  DIAKONIA: 'gpi_getsemani_diakonia_v1',
   LAST_SYNC: 'gpi_getsemani_last_sync_v1',
   API_URL_OVERRIDE: 'gpi_getsemani_api_url_v1',
 };
@@ -50,6 +52,8 @@ export interface AppDatabase {
   kunjungan: KunjunganPastoral[];
   inventaris: Inventaris[];
   mutasi: Mutasi[];
+  diakonia: DiakoniaPenyaluran[];
+  auditLogs?: AuditLog[];
   lastSync: string | null;
   isOnline: boolean;
 }
@@ -98,6 +102,7 @@ export function loadDatabase(): AppDatabase {
     const rawKunjungan = localStorage.getItem(STORAGE_KEYS.KUNJUNGAN);
     const rawInventaris = localStorage.getItem(STORAGE_KEYS.INVENTARIS);
     const rawMutasi = localStorage.getItem(STORAGE_KEYS.MUTASI);
+    const rawDiakonia = localStorage.getItem(STORAGE_KEYS.DIAKONIA);
     const lastSync = localStorage.getItem(STORAGE_KEYS.LAST_SYNC);
 
     let users: User[] = rawUsers ? JSON.parse(rawUsers) : INITIAL_USERS;
@@ -117,6 +122,7 @@ export function loadDatabase(): AppDatabase {
     const kunjungan = rawKunjungan ? JSON.parse(rawKunjungan) : INITIAL_KUNJUNGAN;
     const inventaris = rawInventaris ? JSON.parse(rawInventaris) : INITIAL_INVENTARIS;
     const mutasi = rawMutasi ? JSON.parse(rawMutasi) : INITIAL_MUTASI;
+    const diakonia: DiakoniaPenyaluran[] = rawDiakonia ? JSON.parse(rawDiakonia) : [];
 
     // Merge any missing initial seed jemaat so new items appear even if previously loaded
     if (rawJemaat && Array.isArray(jemaat)) {
@@ -153,7 +159,7 @@ export function loadDatabase(): AppDatabase {
         saveLocalDatabase({ jemaat });
       }
     } else if (!rawJemaat) {
-      saveLocalDatabase({ users, jemaat, kunjungan, inventaris, mutasi, lastSync: null, isOnline: true });
+      saveLocalDatabase({ users, jemaat, kunjungan, inventaris, mutasi, diakonia, lastSync: null, isOnline: true });
     }
 
     return {
@@ -162,6 +168,7 @@ export function loadDatabase(): AppDatabase {
       kunjungan,
       inventaris,
       mutasi,
+      diakonia,
       lastSync,
       isOnline: true,
     };
@@ -173,6 +180,7 @@ export function loadDatabase(): AppDatabase {
       kunjungan: INITIAL_KUNJUNGAN,
       inventaris: INITIAL_INVENTARIS,
       mutasi: INITIAL_MUTASI,
+      diakonia: [],
       lastSync: null,
       isOnline: false,
     };
@@ -186,6 +194,7 @@ export function saveLocalDatabase(db: Partial<AppDatabase>) {
     if (db.kunjungan) localStorage.setItem(STORAGE_KEYS.KUNJUNGAN, JSON.stringify(db.kunjungan));
     if (db.inventaris) localStorage.setItem(STORAGE_KEYS.INVENTARIS, JSON.stringify(db.inventaris));
     if (db.mutasi) localStorage.setItem(STORAGE_KEYS.MUTASI, JSON.stringify(db.mutasi));
+    if (db.diakonia) localStorage.setItem(STORAGE_KEYS.DIAKONIA, JSON.stringify(db.diakonia));
     if (db.lastSync) localStorage.setItem(STORAGE_KEYS.LAST_SYNC, db.lastSync);
   } catch (err) {
     console.error('Error saving local database:', err);
@@ -240,6 +249,9 @@ export function mapSheetJemaat(raw: Record<string, unknown>, index: number): Jem
     statusSosial: (cleanStr(raw.Status_Sosial || raw.statusSosial) || 'Umum') as Jemaat['statusSosial'],
     hubunganKeluarga: (cleanStr(raw.Hubungan_Keluarga || raw.hubunganKeluarga) || 'Kepala Keluarga') as Jemaat['hubunganKeluarga'],
     statusKeanggotaan: (cleanStr(raw.Status_Keanggotaan || raw.statusKeanggotaan) || 'Jemaat Tetap') as Jemaat['statusKeanggotaan'],
+    statusMutasi: (cleanStr(raw.Status_Mutasi || raw.statusMutasi) ||
+      (cleanStr(raw.Status_Keanggotaan || raw.statusKeanggotaan) === 'Dinonaktifkan' ? 'Sudah Mutasi' : 'Normal')) as Jemaat['statusMutasi'],
+    rencanaMutasiDetail: cleanStr(raw.Rencana_Mutasi_Detail || raw.rencanaMutasiDetail) || undefined,
     sektor: (cleanStr(raw.Sektor || raw.sektor) || 'Filadelfia') as Jemaat['sektor'],
     unit: (cleanStr(raw.Unit || raw.unit) || 'Rehobot') as Jemaat['unit'],
     tglBaptis: normalizeDate(raw.Tgl_Baptis || raw.tglBaptis),
@@ -253,6 +265,7 @@ export function mapSheetJemaat(raw: Record<string, unknown>, index: number): Jem
     email: cleanStr(raw.Email || raw.email),
     alamat: cleanStr(raw.Alamat || raw.alamat),
     keterangan: cleanStr(raw.Keterangan || raw.keterangan),
+    fotoUrl: cleanStr(raw.Foto_Url || raw.fotoUrl || raw.Foto_URL) || undefined,
   };
 }
 
@@ -297,6 +310,34 @@ export function mapSheetMutasi(raw: Record<string, unknown>, index: number): Mut
     nkkBaru: cleanStr(raw.NKK_Baru || raw.nkkBaru),
     jenisMutasi: (cleanStr(raw.Jenis_Mutasi || raw.jenisMutasi) || 'Pindah Domisili') as Mutasi['jenisMutasi'],
     keterangan: cleanStr(raw.Keterangan || raw.keterangan),
+  };
+}
+
+export function mapSheetDiakonia(raw: Record<string, unknown>, index: number): DiakoniaPenyaluran {
+  return {
+    id: cleanStr(raw.ID_Penyaluran || raw.ID || raw.id || `diak-${index + 1}`),
+    tanggal: normalizeDate(raw.Tanggal || raw.tanggal, new Date().toISOString().slice(0, 10)),
+    jemaatId: cleanStr(raw.ID_Jemaat || raw.jemaatId),
+    nikPenerima: cleanStr(raw.NIK_Penerima || raw.NIK || raw.nikPenerima),
+    namaPenerima: cleanStr(raw.Nama_Penerima || raw.namaPenerima),
+    sektor: (cleanStr(raw.Sektor || raw.sektor) || 'Filadelfia') as DiakoniaPenyaluran['sektor'],
+    unit: (cleanStr(raw.Unit || raw.unit) || 'Rehobot') as DiakoniaPenyaluran['unit'],
+    kategoriBantuan: (cleanStr(raw.Kategori_Bantuan || raw.kategoriBantuan) || 'Sembako / Paket Kasih') as DiakoniaPenyaluran['kategoriBantuan'],
+    nilaiAtauPaket: cleanStr(raw.Nilai_Paket || raw.nilaiAtauPaket),
+    penanggungJawab: cleanStr(raw.Penanggung_Jawab || raw.penanggungJawab),
+    keterangan: cleanStr(raw.Keterangan || raw.keterangan) || undefined,
+  };
+}
+
+export function mapSheetAuditLog(raw: Record<string, unknown>, index: number): AuditLog {
+  return {
+    id: cleanStr(raw.ID_Log || raw.id || `log-sheet-${index + 1}`),
+    timestamp: cleanStr(raw.Waktu_ISO || raw.timestamp) || new Date().toISOString(),
+    username: cleanStr(raw.Username || raw.username) || 'system',
+    nama: cleanStr(raw.Nama_Admin || raw.nama) || 'Admin Gereja',
+    role: cleanStr(raw.Role || raw.role) || 'Admin',
+    actionType: (cleanStr(raw.Jenis_Aksi || raw.actionType) || 'EDIT_JEMAAT') as AuditLog['actionType'],
+    description: cleanStr(raw.Keterangan || raw.description),
   };
 }
 
@@ -353,6 +394,9 @@ export function toSheetPayload(sheet: string, data: Record<string, unknown>): Re
       Email: j.email || (data as any).Email || '',
       Alamat: j.alamat || (data as any).Alamat || '',
       Keterangan: j.keterangan || (data as any).Keterangan || '',
+      Status_Mutasi: j.statusMutasi || (data as any).Status_Mutasi || 'Normal',
+      Rencana_Mutasi_Detail: j.rencanaMutasiDetail || (data as any).Rencana_Mutasi_Detail || '',
+      Foto_Url: j.fotoUrl || (data as any).Foto_Url || '',
       Foto_Base64: '',
     };
   }
@@ -408,6 +452,39 @@ export function toSheetPayload(sheet: string, data: Record<string, unknown>): Re
       Foto_Base64: '',
     };
   }
+  if (sheet === 'Diakonia_Penyaluran') {
+    const d = data as Partial<DiakoniaPenyaluran>;
+    return {
+      ...data,
+      ID_Penyaluran: d.id || (data as any).ID_Penyaluran || '',
+      ID: d.id || (data as any).ID || '',
+      Tanggal: d.tanggal || (data as any).Tanggal || '',
+      ID_Jemaat: d.jemaatId || (data as any).ID_Jemaat || '',
+      NIK_Penerima: d.nikPenerima || (data as any).NIK_Penerima || '',
+      Nama_Penerima: d.namaPenerima || (data as any).Nama_Penerima || '',
+      Sektor: d.sektor || (data as any).Sektor || '',
+      Unit: d.unit || (data as any).Unit || '',
+      Kategori_Bantuan: d.kategoriBantuan || (data as any).Kategori_Bantuan || '',
+      Nilai_Paket: d.nilaiAtauPaket || (data as any).Nilai_Paket || '',
+      Penanggung_Jawab: d.penanggungJawab || (data as any).Penanggung_Jawab || '',
+      Keterangan: d.keterangan || (data as any).Keterangan || '',
+      Foto_Base64: '',
+    };
+  }
+  if (sheet === 'Audit_Logs') {
+    const l = data as Partial<AuditLog>;
+    return {
+      ...data,
+      ID_Log: l.id || (data as any).ID_Log || '',
+      Waktu_ISO: l.timestamp || (data as any).Waktu_ISO || '',
+      Username: l.username || (data as any).Username || '',
+      Nama_Admin: l.nama || (data as any).Nama_Admin || '',
+      Role: l.role || (data as any).Role || '',
+      Jenis_Aksi: l.actionType || (data as any).Jenis_Aksi || '',
+      Keterangan: l.description || (data as any).Keterangan || '',
+      Foto_Base64: '',
+    };
+  }
   return {
     ...data,
     Foto_Base64: (data as any).fotoBase64 || (data as any).Foto_Base64 || '',
@@ -424,6 +501,7 @@ export async function resetAllDataToSeed(): Promise<{ success: boolean; message:
     localStorage.removeItem(STORAGE_KEYS.KUNJUNGAN);
     localStorage.removeItem(STORAGE_KEYS.INVENTARIS);
     localStorage.removeItem(STORAGE_KEYS.MUTASI);
+    localStorage.removeItem(STORAGE_KEYS.DIAKONIA);
     localStorage.removeItem(STORAGE_KEYS.LAST_SYNC);
 
     saveLocalDatabase({
@@ -432,6 +510,7 @@ export async function resetAllDataToSeed(): Promise<{ success: boolean; message:
       kunjungan: INITIAL_KUNJUNGAN,
       inventaris: INITIAL_INVENTARIS,
       mutasi: INITIAL_MUTASI,
+      diakonia: [],
       lastSync: new Date().toISOString(),
     });
 
@@ -446,10 +525,18 @@ export async function resetAllDataToSeed(): Promise<{ success: boolean; message:
 }
 
 /**
- * Non-destructive health diagnostic for all 5 Google Sheets tabs
+ * Non-destructive health diagnostic for all 7 Google Sheets tabs
  */
 export async function checkAllSheetsHealth(): Promise<SheetHealthStatus[]> {
-  const sheets = ['Users', 'Jemaat', 'Kunjungan_Pastoral', 'Inventaris', 'Mutasi'];
+  const sheets = [
+    'Users',
+    'Jemaat',
+    'Kunjungan_Pastoral',
+    'Inventaris',
+    'Mutasi',
+    'Diakonia_Penyaluran',
+    'Audit_Logs',
+  ];
   const apiUrl = getApiUrl();
 
   const checks = sheets.map(async (sheetName): Promise<SheetHealthStatus> => {
@@ -531,7 +618,15 @@ export async function syncWithGoogleSheets(
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 10000);
 
-    const sheetsToFetch = ['Users', 'Jemaat', 'Kunjungan_Pastoral', 'Inventaris', 'Mutasi'];
+    const sheetsToFetch = [
+      'Users',
+      'Jemaat',
+      'Kunjungan_Pastoral',
+      'Inventaris',
+      'Mutasi',
+      'Diakonia_Penyaluran',
+      'Audit_Logs',
+    ];
     const fetchPromises = sheetsToFetch.map(async (sheetName) => {
       try {
         const res = await fetch(`${apiUrl}?action=GET_ALL&sheet=${sheetName}`, {
@@ -560,12 +655,16 @@ export async function syncWithGoogleSheets(
     const kunjunganResult = results.find((r) => r.sheet === 'Kunjungan_Pastoral');
     const inventarisResult = results.find((r) => r.sheet === 'Inventaris');
     const mutasiResult = results.find((r) => r.sheet === 'Mutasi');
+    const diakoniaResult = results.find((r) => r.sheet === 'Diakonia_Penyaluran');
+    const auditResult = results.find((r) => r.sheet === 'Audit_Logs');
 
     let updatedUsers = currentDb.users;
     let updatedJemaat = currentDb.jemaat;
     let updatedKunjungan = currentDb.kunjungan;
     let updatedInventaris = currentDb.inventaris;
     let updatedMutasi = currentDb.mutasi;
+    let updatedDiakonia = currentDb.diakonia || [];
+    let updatedAuditLogs = currentDb.auditLogs;
 
     const statsInfo: string[] = [];
     const warnings: string[] = [];
@@ -588,7 +687,17 @@ export async function syncWithGoogleSheets(
     if (jemaatResult && jemaatResult.data.length > 0) {
       const mappedJemaat = jemaatResult.data.map(mapSheetJemaat).filter((j) => j.nama !== '');
       if (mappedJemaat.length > 0) {
-        updatedJemaat = mappedJemaat;
+        // Preserve local fotoUrl/statusMutasi if Google Sheet row doesn't have it yet
+        const localById = new Map(currentDb.jemaat.map((j) => [j.id, j]));
+        updatedJemaat = mappedJemaat.map((remoteJ) => {
+          const localJ = localById.get(remoteJ.id);
+          return {
+            ...remoteJ,
+            fotoUrl: remoteJ.fotoUrl || localJ?.fotoUrl,
+            statusMutasi: remoteJ.statusMutasi || localJ?.statusMutasi || 'Normal',
+            rencanaMutasiDetail: remoteJ.rencanaMutasiDetail || localJ?.rencanaMutasiDetail,
+          };
+        });
         statsInfo.push(`${updatedJemaat.length} jemaat`);
       }
     } else {
@@ -619,6 +728,27 @@ export async function syncWithGoogleSheets(
       }
     }
 
+    if (diakoniaResult && diakoniaResult.data.length > 0) {
+      const mappedDiakonia = diakoniaResult.data.map(mapSheetDiakonia).filter((d) => d.namaPenerima !== '');
+      if (mappedDiakonia.length > 0) {
+        updatedDiakonia = mappedDiakonia;
+        statsInfo.push(`${updatedDiakonia.length} diakonia`);
+      }
+    }
+
+    if (auditResult && auditResult.data.length > 0) {
+      const mappedAudit = auditResult.data.map(mapSheetAuditLog).filter((l) => l.description !== '');
+      if (mappedAudit.length > 0) {
+        // Merge remote audit logs with local without duplicates
+        const existingLogIds = new Set((currentDb.auditLogs || []).map((l) => l.id));
+        const merged = [
+          ...(currentDb.auditLogs || []),
+          ...mappedAudit.filter((l) => !existingLogIds.has(l.id)),
+        ].sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+        updatedAuditLogs = merged.slice(0, 300);
+      }
+    }
+
     const now = new Date().toISOString();
     const updatedDb: AppDatabase = {
       users: updatedUsers,
@@ -626,6 +756,8 @@ export async function syncWithGoogleSheets(
       kunjungan: updatedKunjungan,
       inventaris: updatedInventaris,
       mutasi: updatedMutasi,
+      diakonia: updatedDiakonia,
+      auditLogs: updatedAuditLogs,
       lastSync: now,
       isOnline: true,
     };
@@ -720,6 +852,8 @@ export async function pushLocalDataToGoogleSheets(db: AppDatabase): Promise<{
     Kunjungan_Pastoral: 0,
     Inventaris: 0,
     Mutasi: 0,
+    Diakonia_Penyaluran: 0,
+    Audit_Logs: 0,
   };
   const errors: string[] = [];
 
@@ -804,6 +938,36 @@ export async function pushLocalDataToGoogleSheets(db: AppDatabase): Promise<{
       else {
         if (!errors.some((e) => e.includes('Mutasi:'))) errors.push(`Mutasi: ${res.message}`);
         break;
+      }
+    }
+  }
+
+  // Push Diakonia Penyaluran
+  const existingDiak = await fetchExisting('Diakonia_Penyaluran');
+  const existingDiakIds = new Set(existingDiak.map((d) => cleanStr(d.ID_Penyaluran || d.ID || d.id)));
+  for (const d of db.diakonia || []) {
+    if (!existingDiakIds.has(d.id)) {
+      const res = await postActionToAppsScript('ADD', 'Diakonia_Penyaluran', d as unknown as Record<string, unknown>);
+      if (res.success) pushedCounts.Diakonia_Penyaluran += 1;
+      else {
+        if (!errors.some((e) => e.includes('Diakonia_Penyaluran:'))) errors.push(`Diakonia_Penyaluran: ${res.message}`);
+        break;
+      }
+    }
+  }
+
+  // Push Audit Logs (latest 50)
+  if (db.auditLogs && db.auditLogs.length > 0) {
+    const existingLogs = await fetchExisting('Audit_Logs');
+    const existingLogIds = new Set(existingLogs.map((l) => cleanStr(l.ID_Log || l.id)));
+    for (const log of db.auditLogs.slice(0, 50)) {
+      if (!existingLogIds.has(log.id)) {
+        const res = await postActionToAppsScript('ADD', 'Audit_Logs', log as unknown as Record<string, unknown>);
+        if (res.success) pushedCounts.Audit_Logs += 1;
+        else {
+          if (!errors.some((e) => e.includes('Audit_Logs:'))) errors.push(`Audit_Logs: ${res.message}`);
+          break;
+        }
       }
     }
   }

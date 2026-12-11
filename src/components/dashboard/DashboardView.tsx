@@ -21,6 +21,12 @@ import {
   Gift,
   PartyPopper,
   AlertTriangle,
+  ShieldAlert,
+  X,
+  Sparkles,
+  FileSpreadsheet,
+  ExternalLink,
+  Wand2,
 } from 'lucide-react';
 
 import {
@@ -40,7 +46,10 @@ import {
 } from 'recharts';
 
 import { BirthdayListCard } from './BirthdayListCard';
+import { SakramenRadarCard } from './SakramenRadarCard';
 import { GlobalSearchBar } from '../GlobalSearchBar';
+import { GoogleSignInButton } from '../users/GoogleSignInButton';
+import { getSpreadsheetUrl } from '../../services/googleSheetsDirect';
 
 interface DonutSlice {
   label: string;
@@ -50,7 +59,27 @@ interface DonutSlice {
 }
 
 export const DashboardView: React.FC = () => {
-  const { jemaat, mutasi, kunjungan, setActiveMenu, setSelectedJemaatForKtp } = useApp();
+  const {
+    jemaat,
+    mutasi,
+    kunjungan,
+    setActiveMenu,
+    setSelectedJemaatForKtp,
+    isUsingDefaultPassword,
+    currentUser,
+    googleUser,
+    googleNeedsAuth,
+    connectedSpreadsheetId,
+    signInGoogleSheets,
+    createNewChurchSpreadsheet,
+    openGoogleSheetsSettings,
+    driveFolders,
+    initializeChurchDriveFolders,
+    setAutoRepairModalOpen,
+    isLoading,
+    isDriveLoading,
+  } = useApp();
+  const [dismissedSecurityAlert, setDismissedSecurityAlert] = useState(false);
 
   // Metrics computation
   const jemaatTetap = jemaat.filter((j) => j.statusKeanggotaan === 'Jemaat Tetap');
@@ -157,6 +186,46 @@ export const DashboardView: React.FC = () => {
       {/* Global Quick Search Bar at Top of Dashboard */}
       <GlobalSearchBar variant="dashboard" />
 
+      {/* Security Reminder: Default Password Detection */}
+      {isUsingDefaultPassword && !dismissedSecurityAlert && (
+        <div className="bg-rose-50 dark:bg-rose-950/35 border-2 border-rose-400/70 text-rose-950 dark:text-rose-100 p-3.5 sm:p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-xl bg-rose-500/20 text-rose-700 dark:text-rose-300 flex items-center justify-center shrink-0 border border-rose-400/40">
+              <ShieldAlert className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-[10px] font-black uppercase tracking-wider bg-rose-600 text-white px-2 py-0.5 rounded font-mono">
+                  KEAMANAN PRODUKSI
+                </span>
+                <span className="text-xs font-bold">
+                  Akun Anda ({currentUser?.username}) Masih Menggunakan Password Bawaan
+                </span>
+              </div>
+              <p className="text-xs text-rose-800 dark:text-rose-200 mt-0.5">
+                Untuk keamanan data jemaat setelah deploy ke Vercel, harap segera ganti password bawaan Anda melalui menu Manajemen User.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+            <button
+              onClick={() => setActiveMenu('kelola-users')}
+              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold text-white bg-rose-600 hover:bg-rose-500 transition-colors shadow-xs"
+            >
+              <span>Atur Password Sekarang</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={() => setDismissedSecurityAlert(true)}
+              className="p-1.5 rounded-lg text-rose-600 dark:text-rose-300 hover:bg-rose-200/60 dark:hover:bg-rose-900/50 transition-colors"
+              title="Tutup sementara"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Top Banner & Quick Actions */}
       <div className="bg-gradient-to-r from-[#09090b] via-[#18140c] to-[#0b0b0e] text-white p-6 rounded-2xl shadow-lg border border-amber-500/30 flex flex-col md:flex-row md:items-center justify-between gap-4 relative overflow-hidden">
         <div className="relative z-10">
@@ -201,8 +270,110 @@ export const DashboardView: React.FC = () => {
             <Heart className="w-4 h-4 text-rose-400" />
             <span>Diakonia</span>
           </button>
+          <button
+            onClick={() => {
+              const el = document.getElementById('sakramen-radar-card');
+              if (el) el.scrollIntoView({ behavior: 'smooth' });
+            }}
+            className="flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 border border-sky-400/35 transition-colors"
+          >
+            <Sparkles className="w-4 h-4 text-sky-300" />
+            <span>Radar Sakramen</span>
+          </button>
         </div>
       </div>
+
+      {/* BANNER KONEKSI LANGSUNG GOOGLE SHEETS & GOOGLE DRIVE */}
+      {(googleNeedsAuth || !connectedSpreadsheetId || !driveFolders) && (
+        <div className="bg-white dark:bg-[#121216] border border-emerald-500/40 rounded-2xl p-4 sm:p-5 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5">
+            <div className="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0 border border-emerald-500/30">
+              <FileSpreadsheet className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-[10px] font-black uppercase tracking-wider bg-emerald-600 text-white px-2 py-0.5 rounded">
+                  Google Sheets &amp; Drive
+                </span>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-amber-50">
+                  {googleNeedsAuth
+                    ? 'Hubungkan Akun Google untuk Sinkronisasi Sheets & Folder Drive'
+                    : `Akun Google Aktif (${googleUser?.email || 'Terhubung'}) — Lengkapi Sheets & Folder Drive`}
+                </h3>
+              </div>
+              <p className="text-xs text-slate-600 dark:text-zinc-300 mt-1 leading-relaxed">
+                {googleNeedsAuth
+                  ? 'Masuk dengan akun Google Anda (mis. gpigetsemanisorong@gmail.com) untuk menyinkronkan 7 tab Spreadsheet dan membuat folder khusus Google Drive (Foto Jemaat, Foto Inventaris, & Berkas).'
+                  : 'Akun Google sudah aktif! Anda dapat membuat Spreadsheet 7 tab dan/atau membuat Folder Google Drive khusus aplikasi dalam 1 klik.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {googleNeedsAuth ? (
+              <GoogleSignInButton
+                onClick={signInGoogleSheets}
+                disabled={isLoading || isDriveLoading}
+                label="Sign in with Google"
+              />
+            ) : (
+              <>
+                {!connectedSpreadsheetId && (
+                  <button
+                    type="button"
+                    onClick={createNewChurchSpreadsheet}
+                    disabled={isLoading}
+                    className="px-4 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white flex items-center gap-1.5 shadow-xs"
+                  >
+                    <FileSpreadsheet className="w-4 h-4" />
+                    <span>Buat Spreadsheet Otomatis</span>
+                  </button>
+                )}
+                {!driveFolders && (
+                  <button
+                    type="button"
+                    onClick={initializeChurchDriveFolders}
+                    disabled={isDriveLoading}
+                    className="px-4 py-2.5 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 flex items-center gap-1.5 shadow-xs"
+                  >
+                    <FileSpreadsheet className="w-4 h-4" />
+                    <span>Buat Folder Google Drive</span>
+                  </button>
+                )}
+              </>
+            )}
+
+            {connectedSpreadsheetId && (
+              <a
+                href={getSpreadsheetUrl(connectedSpreadsheetId)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-800 inline-flex items-center gap-1.5"
+              >
+                <span>Buka Sheet</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setAutoRepairModalOpen(true)}
+              className="px-4 py-2.5 rounded-xl text-xs font-bold bg-[#0a0a0d] hover:bg-zinc-900 text-amber-300 border border-amber-500/40 flex items-center gap-1.5 shadow-xs transition-colors"
+            >
+              <Wand2 className="w-4 h-4 text-amber-400" />
+              <span>Perbaiki &amp; Pindahkan Otomatis</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={openGoogleSheetsSettings}
+              className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 transition-colors"
+            >
+              Pengaturan Sheets &amp; Drive
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* WIDGET NOTIFIKASI ULANG TAHUN BULAN BERJALAN */}
       <div className="bg-gradient-to-r from-amber-950/90 via-zinc-900 to-amber-950/90 text-amber-100 p-4 sm:p-5 rounded-2xl border border-amber-500/40 shadow-lg flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -458,6 +629,17 @@ export const DashboardView: React.FC = () => {
       {/* BARIS 3: KOMPONEN ULANG TAHUN BULAN INI (WARTA HUT JEMAAT) */}
       <div>
         <BirthdayListCard
+          jemaat={jemaat}
+          onOpenKtp={(j) => {
+            setSelectedJemaatForKtp(j);
+            setActiveMenu('kelola-kartu-anggota');
+          }}
+        />
+      </div>
+
+      {/* BARIS 3B: RADAR PELAYANAN SAKRAMEN & HUT PERNIKAHAN KUDUS */}
+      <div>
+        <SakramenRadarCard
           jemaat={jemaat}
           onOpenKtp={(j) => {
             setSelectedJemaatForKtp(j);

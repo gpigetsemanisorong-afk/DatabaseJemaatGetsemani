@@ -5,6 +5,7 @@ import { generateNKK } from '../../services/nkkGenerator';
 import { exportMutasiToExcel } from '../../services/exportService';
 import { DualConfirmModal } from '../DualConfirmModal';
 import { BarcodeRenderer } from '../BarcodeRenderer';
+import { SuratResmiModal, JenisSuratResmi } from '../surat/SuratResmiModal';
 import {
   UserMinus,
   Plus,
@@ -19,6 +20,7 @@ import {
   UserX,
   MapPin,
   Trash2,
+  FileText,
 } from 'lucide-react';
 
 export const MutasiView: React.FC = () => {
@@ -46,6 +48,53 @@ export const MutasiView: React.FC = () => {
 
   // Delete modal
   const [deleteTarget, setDeleteTarget] = useState<Mutasi | null>(null);
+
+  // Official Letter modal
+  const [suratTarget, setSuratTarget] = useState<{
+    jemaat: Jemaat;
+    jenis: JenisSuratResmi;
+    keperluan: string;
+  } | null>(null);
+
+  const handleOpenSurat = (item: Mutasi) => {
+    const matched = jemaat.find((j) => j.nik === item.nik);
+    const targetJemaat: Jemaat = matched || {
+      id: item.id,
+      nik: item.nik,
+      nkk: item.nkkBaru || item.nkkLama,
+      nama: item.nama,
+      jenisKelamin: 'Laki-laki',
+      tempatLahir: 'Sorong',
+      tanggalLahir: '1990-01-01',
+      umur: 35,
+      golonganDarah: '-',
+      pendidikan: 'SMA',
+      pekerjaan: 'Lain-lain',
+      disabilitas: 'Tidak',
+      statusSosial: 'Umum',
+      hubunganKeluarga: 'Kepala Keluarga',
+      statusKeanggotaan: 'Dinonaktifkan',
+      statusMutasi: 'Sudah Mutasi',
+      sektor: 'Filadelfia',
+      unit: 'Rehobot',
+      jabatanStruktural: 'None',
+      jabatanPelayan: 'None',
+      wadahKategorial: 'PERPRI',
+      pengurusIntiWadah: 'None',
+      noHp: '-',
+      email: '',
+      alamat: 'Wilayah Pelayanan Jemaat Getsemani Sorong',
+    };
+    const jenis: JenisSuratResmi =
+      item.jenisMutasi === 'Atestasi Keluar' || item.jenisMutasi === 'Pindah Domisili'
+        ? 'ATESTASI_PINDAH'
+        : 'KETERANGAN_ANGGOTA';
+    setSuratTarget({
+      jemaat: targetJemaat,
+      jenis,
+      keperluan: item.keterangan,
+    });
+  };
 
   // Active jemaat options for mutasi
   const activeJemaatOptions = useMemo(() => {
@@ -231,7 +280,7 @@ export const MutasiView: React.FC = () => {
                 <th className="py-3 px-3.5">Jenis Mutasi</th>
                 <th className="py-3 px-3.5">NKK Lama / Baru</th>
                 <th className="py-3 px-3.5">Keterangan / Dokumen</th>
-                {canDelete && <th className="py-3 px-3.5 text-right w-16">Aksi</th>}
+                <th className="py-3 px-3.5 text-right">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -275,17 +324,27 @@ export const MutasiView: React.FC = () => {
                       {item.keterangan}
                     </td>
 
-                    {canDelete && (
-                      <td className="py-3 px-3.5 text-right">
+                    <td className="py-3 px-3.5 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center justify-end gap-1.5">
                         <button
-                          onClick={() => setDeleteTarget(item)}
-                          className="p-1 text-slate-400 hover:text-rose-600 transition-colors"
-                          title="Hapus Catatan Mutasi"
+                          onClick={() => handleOpenSurat(item)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition-colors"
+                          title="Buat & Cetak Surat Atestasi / Keterangan Resmi"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          <FileText className="w-3.5 h-3.5" />
+                          <span>Surat Resmi</span>
                         </button>
-                      </td>
-                    )}
+                        {canDelete && (
+                          <button
+                            onClick={() => setDeleteTarget(item)}
+                            className="p-1 text-slate-400 hover:text-rose-600 transition-colors"
+                            title="Hapus Catatan Mutasi"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    </td>
                   </tr>
                 ))
               )}
@@ -471,6 +530,17 @@ export const MutasiView: React.FC = () => {
         confirmButtonText="Hapus Mutasi"
         isDestructive={true}
       />
+
+      {/* Official Letter Generator Modal */}
+      {suratTarget && (
+        <SuratResmiModal
+          isOpen={!!suratTarget}
+          onClose={() => setSuratTarget(null)}
+          jemaat={suratTarget.jemaat}
+          defaultJenis={suratTarget.jenis}
+          defaultKeperluan={suratTarget.keperluan}
+        />
+      )}
     </div>
   );
 };

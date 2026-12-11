@@ -24,7 +24,8 @@ import {
   UNIT_OPTIONS,
 } from '../../services/nkkGenerator';
 import { BarcodeRenderer } from '../BarcodeRenderer';
-import { X, Sparkles, AlertCircle, Save, Lock, Info } from 'lucide-react';
+import { compressPassportPhoto } from '../../utils/imageUtils';
+import { X, Sparkles, AlertCircle, Save, Lock, Info, Camera, Trash2 } from 'lucide-react';
 
 interface JemaatFormModalProps {
   isOpen: boolean;
@@ -37,7 +38,7 @@ export const JemaatFormModal: React.FC<JemaatFormModalProps> = ({
   onClose,
   initialData,
 }) => {
-  const { jemaat, addJemaat, updateJemaat } = useApp();
+  const { jemaat, addJemaat, updateJemaat, addToast } = useApp();
 
   // List of registered Kepala Keluarga to inherit NKK, Sektor, Unit, and Alamat from
   const kepalaKeluargaList = jemaat.filter(
@@ -77,6 +78,8 @@ export const JemaatFormModal: React.FC<JemaatFormModalProps> = ({
   const [email, setEmail] = useState('');
   const [alamat, setAlamat] = useState('');
   const [keterangan, setKeterangan] = useState('');
+  const [fotoUrl, setFotoUrl] = useState('');
+  const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
 
   const [formError, setFormError] = useState('');
 
@@ -121,6 +124,7 @@ export const JemaatFormModal: React.FC<JemaatFormModalProps> = ({
       setEmail(initialData.email || '');
       setAlamat(initialData.alamat || '');
       setKeterangan(initialData.keterangan || '');
+      setFotoUrl(initialData.fotoUrl || '');
     } else {
       // New record defaults
       setNik('');
@@ -152,6 +156,7 @@ export const JemaatFormModal: React.FC<JemaatFormModalProps> = ({
       setEmail('');
       setAlamat('');
       setKeterangan('');
+      setFotoUrl('');
 
       // Auto-generate NKK for new KK
       const initialNkk = generateNKK('Filadelfia', 'Rehobot', '1990-01-01', 'Laki-laki', jemaat);
@@ -215,6 +220,26 @@ export const JemaatFormModal: React.FC<JemaatFormModalProps> = ({
       setSektor(parent.sektor);
       setUnit(parent.unit);
       setAlamat(parent.alamat);
+    }
+  };
+
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsUploadingPhoto(true);
+    try {
+      const compressed = await compressPassportPhoto(file, 240, 320);
+      setFotoUrl(compressed);
+      addToast('success', 'Pas Foto Siap', 'Pas foto 3x4 berhasil dikompresi otomatis.');
+    } catch (err) {
+      addToast(
+        'error',
+        'Gagal Memproses Foto',
+        err instanceof Error ? err.message : 'Pastikan file berupa gambar JPG/PNG yang valid.'
+      );
+    } finally {
+      setIsUploadingPhoto(false);
+      e.target.value = '';
     }
   };
 
@@ -285,6 +310,7 @@ export const JemaatFormModal: React.FC<JemaatFormModalProps> = ({
       email: email.trim(),
       alamat: finalAlamat.trim(),
       keterangan: keterangan.trim(),
+      fotoUrl: fotoUrl || undefined,
     };
 
     let success = false;
@@ -443,6 +469,51 @@ export const JemaatFormModal: React.FC<JemaatFormModalProps> = ({
             <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider pb-2 border-b border-slate-100">
               2. Data Pribadi & Kependudukan
             </h4>
+
+            {/* Pas Foto 3x4 Upload Box */}
+            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex flex-col sm:flex-row sm:items-center gap-4">
+              <div className="w-16 h-[85px] rounded-lg border-2 border-slate-300 bg-gradient-to-b from-blue-600 to-blue-800 overflow-hidden shrink-0 flex items-center justify-center text-white shadow-xs">
+                {fotoUrl ? (
+                  <img src={fotoUrl} alt="Preview Pas Foto" className="w-full h-full object-cover" />
+                ) : (
+                  <div className="text-center px-1">
+                    <Camera className="w-5 h-5 mx-auto opacity-80" />
+                    <span className="text-[8px] font-bold block mt-0.5 leading-tight">FOTO 3x4</span>
+                  </div>
+                )}
+              </div>
+              <div className="flex-1 space-y-1.5">
+                <div className="text-xs font-bold text-slate-800">
+                  Pas Foto 3×4 Anggota Jemaat (Untuk e-KTP & Profil)
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  Gambar akan otomatis dipotong proporsional 3:4 dan dikompresi ringan agar siap cetak di Kartu Anggota e-KTP.
+                </p>
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer transition-colors">
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>{isUploadingPhoto ? 'Memproses...' : fotoUrl ? 'Ganti Pas Foto' : 'Upload Pas Foto'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handlePhotoUpload}
+                      disabled={isUploadingPhoto}
+                      className="hidden"
+                    />
+                  </label>
+                  {fotoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setFotoUrl('')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Hapus Foto</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div>

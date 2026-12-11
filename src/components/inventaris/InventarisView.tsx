@@ -22,6 +22,7 @@ import {
   CheckCircle2,
   AlertTriangle,
   AlertCircle,
+  HardDrive,
 } from 'lucide-react';
 
 export const InventarisView: React.FC = () => {
@@ -32,6 +33,9 @@ export const InventarisView: React.FC = () => {
     deleteInventaris,
     canEditInventaris,
     canDelete,
+    driveFolders,
+    googleNeedsAuth,
+    uploadSingleFileToDrive,
   } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -156,6 +160,15 @@ export const InventarisView: React.FC = () => {
     }
 
     if (ok) {
+      if (fotoBase64 && fotoBase64.startsWith('data:') && driveFolders && !googleNeedsAuth) {
+        const safeName = `${kodeBarang.trim() || 'INV'}_${namaBarang.trim().replace(/[^a-zA-Z0-9 _-]/g, '')}.jpg`.trim();
+        await uploadSingleFileToDrive(
+          'inventaris',
+          safeName,
+          fotoBase64,
+          `Foto Inventaris: ${namaBarang.trim()} (Lokasi: ${lokasi.trim()})`
+        );
+      }
       setIsModalOpen(false);
     }
   };
@@ -574,8 +587,11 @@ export const InventarisView: React.FC = () => {
                       </span>
                     </div>
                   ) : (
-                    <span className="text-[11px] text-slate-400">
-                      Foto akan disimpan dalam payload Foto_Base64 ke Google Drive Apps Script
+                    <span className="text-[11px] text-slate-400 flex items-center gap-1">
+                      <HardDrive className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                      {driveFolders && !googleNeedsAuth
+                        ? 'Foto otomatis diarsipkan ke folder Google Drive (Foto Inventaris Gereja)'
+                        : 'Foto siap diarsipkan ke Folder Google Drive saat Drive terhubung'}
                     </span>
                   )}
                 </div>

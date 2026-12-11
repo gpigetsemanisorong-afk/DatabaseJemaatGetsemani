@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Jemaat } from '../../types';
 import { BarcodeRenderer } from '../BarcodeRenderer';
@@ -23,7 +23,9 @@ import {
   Sparkles,
   MessageCircle,
   Clock,
+  FileText,
 } from 'lucide-react';
+import { SuratResmiModal } from '../surat/SuratResmiModal';
 
 interface JemaatProfileModalProps {
   isOpen?: boolean;
@@ -46,6 +48,8 @@ export const JemaatProfileModal: React.FC<JemaatProfileModalProps> = ({
     addToast,
     canEditJemaat,
   } = useApp();
+
+  const [isSuratModalOpen, setIsSuratModalOpen] = useState(false);
 
   if (!isOpen || !jemaat) return null;
 
@@ -107,8 +111,16 @@ export const JemaatProfileModal: React.FC<JemaatProfileModalProps> = ({
         {/* Modal Top Header */}
         <div className="bg-gradient-to-r from-[#09090b] via-[#1a140a] to-[#0b0b0e] text-white p-5 sm:p-6 border-b border-amber-500/30 flex items-start justify-between gap-4">
           <div className="flex items-start gap-4">
-            <div className="w-14 h-14 rounded-2xl bg-amber-500/20 text-amber-300 border-2 border-amber-400/40 flex items-center justify-center font-bold text-xl shrink-0 shadow-inner">
-              {jemaat.nama.charAt(0)}
+            <div className="w-14 h-14 rounded-2xl bg-amber-500/20 text-amber-300 border-2 border-amber-400/40 flex items-center justify-center font-bold text-xl shrink-0 shadow-inner overflow-hidden">
+              {jemaat.fotoUrl ? (
+                <img
+                  src={jemaat.fotoUrl}
+                  alt={jemaat.nama}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                jemaat.nama.charAt(0)
+              )}
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
@@ -406,6 +418,15 @@ export const JemaatProfileModal: React.FC<JemaatProfileModalProps> = ({
 
           <div className="flex flex-wrap items-center gap-2">
             <button
+              onClick={() => setIsSuratModalOpen(true)}
+              className="px-3 py-2 rounded-xl text-xs font-semibold bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 hover:border-emerald-400 text-emerald-700 dark:text-emerald-300 transition-colors flex items-center gap-1.5"
+              title="Buat Surat Atestasi / Keterangan Jemaat Resmi (PDF)"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>Buat Surat Resmi</span>
+            </button>
+
+            <button
               onClick={handleOpenKK}
               className="px-3 py-2 rounded-xl text-xs font-semibold bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 hover:border-sky-400 text-sky-700 dark:text-sky-300 transition-colors flex items-center gap-1.5"
             >
@@ -443,6 +464,15 @@ export const JemaatProfileModal: React.FC<JemaatProfileModalProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Official Letter Generator Modal */}
+      {isSuratModalOpen && (
+        <SuratResmiModal
+          isOpen={isSuratModalOpen}
+          onClose={() => setIsSuratModalOpen(false)}
+          jemaat={jemaat}
+        />
+      )}
     </div>
   );
 };

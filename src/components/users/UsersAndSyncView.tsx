@@ -28,8 +28,22 @@ import {
   Link2,
   Download,
   Upload,
+  Clock,
+  KeyRound,
+  ShieldAlert,
+  ExternalLink,
+  FileSpreadsheet,
+  LogOut,
+  Sparkles,
+  Unlink,
+  ChevronDown,
+  ChevronUp,
+  Wand2,
 } from 'lucide-react';
 import { exportDatabaseToJSON, parseDatabaseJSON } from '../../services/exportService';
+import { GoogleSignInButton } from './GoogleSignInButton';
+import { GoogleDriveFolderCard } from './GoogleDriveFolderCard';
+import { getSpreadsheetUrl, extractSpreadsheetId } from '../../services/googleSheetsDirect';
 
 export const UsersAndSyncView: React.FC = () => {
   const {
@@ -38,6 +52,7 @@ export const UsersAndSyncView: React.FC = () => {
     kunjungan,
     inventaris,
     mutasi,
+    diakonia,
     currentUser,
     canManageUsers,
     addUser,
@@ -50,13 +65,36 @@ export const UsersAndSyncView: React.FC = () => {
     refreshSheetHealth,
     restoreDatabase,
     isLoading,
+    pendingSyncCount,
+    autoSyncEnabled,
+    setAutoSyncEnabled,
     addToast,
+    idleTimeoutMinutes,
+    setIdleTimeoutMinutes,
+    usersWithDefaultPasswords,
+    googleUser,
+    googleNeedsAuth,
+    connectedSpreadsheetId,
+    connectedSpreadsheetTitle,
+    setConnectedSpreadsheet,
+    clearConnectedSpreadsheet,
+    signInGoogleSheets,
+    signOutGoogleAccount,
+    createNewChurchSpreadsheet,
+    usersSyncTab,
+    setUsersSyncTab,
+    driveFolders,
+    refreshDriveFiles,
+    setAutoRepairModalOpen,
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<'users' | 'sync'>('users');
+  const activeTab = usersSyncTab;
+  const setActiveTab = setUsersSyncTab;
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showPasswords, setShowPasswords] = useState<Record<string, boolean>>({});
   const [customApiUrl, setCustomApiUrl] = useState<string>(getApiUrl());
+  const [sheetLinkInput, setSheetLinkInput] = useState<string>(connectedSpreadsheetId || '');
+  const [showLegacyAppsScript, setShowLegacyAppsScript] = useState<boolean>(false);
 
   // User modal state
   const [isUserModalOpen, setIsUserModalOpen] = useState(false);
@@ -68,10 +106,36 @@ export const UsersAndSyncView: React.FC = () => {
   const [formJabatan, setFormJabatan] = useState('');
 
   useEffect(() => {
-    if (activeTab === 'sync' && sheetHealth.length === 0) {
+    setSheetLinkInput(connectedSpreadsheetId || '');
+  }, [connectedSpreadsheetId]);
+
+  useEffect(() => {
+    if (activeTab === 'sync' && (!connectedSpreadsheetId || !googleNeedsAuth)) {
       refreshSheetHealth();
     }
-  }, [activeTab]);
+    if (activeTab === 'sync' && driveFolders && !googleNeedsAuth) {
+      refreshDriveFiles();
+    }
+  }, [activeTab, connectedSpreadsheetId, googleNeedsAuth]);
+
+  const handleConnectSheetInput = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = extractSpreadsheetId(sheetLinkInput);
+    if (!cleaned || cleaned.length < 15) {
+      addToast(
+        'warning',
+        'ID / Link Sheet Tidak Valid',
+        'Tempelkan URL lengkap Google Spreadsheet atau Spreadsheet ID yang valid.'
+      );
+      return;
+    }
+    setConnectedSpreadsheet(cleaned, '');
+    addToast(
+      'success',
+      'Spreadsheet Dihubungkan',
+      `Menguji koneksi ke Spreadsheet ID: ${cleaned.slice(0, 12)}...`
+    );
+  };
 
   const handleCopy = (id: string, text: string, label: string) => {
     navigator.clipboard.writeText(text);
@@ -130,7 +194,7 @@ export const UsersAndSyncView: React.FC = () => {
   };
 
   const handleBackupJSON = () => {
-    exportDatabaseToJSON({ users, jemaat, kunjungan, inventaris, mutasi });
+    exportDatabaseToJSON({ users, jemaat, kunjungan, inventaris, mutasi, diakonia });
     addToast('success', 'Cadangan JSON Diunduh', 'File backup database berhasil diunduh ke perangkat Anda.');
   };
 
@@ -202,6 +266,152 @@ export const UsersAndSyncView: React.FC = () => {
       {/* TAB 1: USERS (RBAC) */}
       {activeTab === 'users' && (
         <div className="space-y-4">
+          {/* Quick Google Sheets Sign-In Strip */}
+          {(googleNeedsAuth || !connectedSpreadsheetId) && (
+            <div className="bg-white rounded-2xl border border-emerald-500/40 shadow-xs p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center justify-center shrink-0">
+                  <FileSpreadsheet className="w-4 h-4" />
+                </div>
+                <div className="text-xs">
+                  <div className="font-bold text-slate-900">
+                    {googleNeedsAuth
+                      ? 'Sinkronisasi Google Sheets Membutuhkan Login Akun Google'
+                      : `Akun Google Terhubung (${googleUser?.email || 'Aktif'})`}
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Klik <strong>Sign in with Google</strong> atau buka tab <strong>Diagnostik &amp; Perbaikan Sheets</strong> untuk menghubungkan Spreadsheet.
+                  </div>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {googleNeedsAuth && (
+                  <GoogleSignInButton
+                    onClick={signInGoogleSheets}
+                    disabled={isLoading}
+                    label="Sign in with Google"
+                  />
+                )}
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('sync')}
+                  className="px-3.5 py-2 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 transition-colors"
+                >
+                  Buka Pengaturan Sheets
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Keamanan Produksi: Pengaturan Auto-Logout & Peringatan Password Bawaan */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Auto-Logout Idle Timeout Config */}
+            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4 sm:p-5 flex flex-col justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 border border-amber-200 flex items-center justify-center shrink-0">
+                  <Clock className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                    Auto-Logout Sesi Tidak Aktif (Idle Timeout)
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+                    Mengeluarkan pengguna secara otomatis jika tidak ada aktivitas di komputer sekretariat agar database jemaat tetap aman.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[5, 15, 30, 60, 0].map((mins) => (
+                  <button
+                    key={mins}
+                    type="button"
+                    disabled={!canManageUsers}
+                    onClick={() => {
+                      setIdleTimeoutMinutes(mins);
+                      addToast(
+                        'success',
+                        'Pengaturan Auto-Logout Diperbarui',
+                        mins === 0
+                          ? 'Auto-logout otomatis dinonaktifkan.'
+                          : `Sesi akan terkunci otomatis setelah ${mins} menit tidak aktif.`
+                      );
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                      idleTimeoutMinutes === mins
+                        ? 'bg-amber-500 text-slate-950 font-bold shadow-2xs'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200 disabled:opacity-60'
+                    }`}
+                  >
+                    {mins === 0 ? 'Nonaktif' : `${mins} Menit`}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Default Password Security Detector */}
+            <div
+              className={`rounded-2xl border p-4 sm:p-5 flex flex-col justify-between gap-3 shadow-xs ${
+                usersWithDefaultPasswords.length > 0
+                  ? 'bg-rose-50/70 border-rose-200'
+                  : 'bg-emerald-50/70 border-emerald-200'
+              }`}
+            >
+              <div className="flex items-start gap-3">
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
+                    usersWithDefaultPasswords.length > 0
+                      ? 'bg-rose-100 text-rose-700 border-rose-300'
+                      : 'bg-emerald-100 text-emerald-700 border-emerald-300'
+                  }`}
+                >
+                  {usersWithDefaultPasswords.length > 0 ? (
+                    <ShieldAlert className="w-4 h-4" />
+                  ) : (
+                    <KeyRound className="w-4 h-4" />
+                  )}
+                </div>
+                <div>
+                  <h3
+                    className={`text-xs font-bold uppercase tracking-wider ${
+                      usersWithDefaultPasswords.length > 0 ? 'text-rose-900' : 'text-emerald-900'
+                    }`}
+                  >
+                    {usersWithDefaultPasswords.length > 0
+                      ? `Peringatan Keamanan: ${usersWithDefaultPasswords.length} Akun Masih Memakai Password Bawaan`
+                      : 'Keamanan Password Akun Terverifikasi'}
+                  </h3>
+                  <p
+                    className={`text-[11px] mt-0.5 leading-relaxed ${
+                      usersWithDefaultPasswords.length > 0 ? 'text-rose-800' : 'text-emerald-800'
+                    }`}
+                  >
+                    {usersWithDefaultPasswords.length > 0
+                      ? 'Segera ubah password bawaan (admin123 / phmj123 / 123456) sebelum digunakan di lingkungan produksi.'
+                      : 'Seluruh akun pengguna telah mengganti password bawaan sistem.'}
+                  </p>
+                </div>
+              </div>
+
+              {usersWithDefaultPasswords.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {usersWithDefaultPasswords.map((u) => (
+                    <button
+                      key={u.id}
+                      type="button"
+                      disabled={!canManageUsers}
+                      onClick={() => openEditUser(u)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white hover:bg-rose-100 text-rose-800 border border-rose-300 transition-colors disabled:opacity-60"
+                    >
+                      <KeyRound className="w-3 h-3" />
+                      <span>Ganti: {u.username}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
             <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
@@ -353,61 +563,308 @@ export const UsersAndSyncView: React.FC = () => {
       {/* TAB 2: DIAGNOSTIK & PERBAIKAN GOOGLE SHEETS */}
       {activeTab === 'sync' && (
         <div className="space-y-5">
-          {/* Action Banner */}
-          <div className="bg-gradient-to-r from-[#09090b] via-[#18140c] to-[#0b0b0e] text-white p-5 rounded-2xl shadow-lg border border-amber-500/30 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div>
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <Database className="w-5 h-5 text-amber-400" />
-                <span>Pemeriksaan & Perbaikan Sinkronisasi Google Sheets</span>
-              </h3>
-              <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
-                Sistem mendeteksi status setiap tab pada Spreadsheet Anda. Jika sheet <strong>Users</strong> atau <strong>Jemaat</strong> belum memiliki baris judul kolom (Baris 1), gunakan alat perbaikan di bawah ini lalu klik <strong>Kirim Data Lokal ke Sheets</strong>.
-              </p>
+          {/* 1-Click Automatic Repair & Old Files/Sheets Migration Banner */}
+          <div className="bg-gradient-to-r from-amber-500/20 via-amber-500/10 to-emerald-500/15 border-2 border-amber-500/50 rounded-2xl p-4 sm:p-5 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="flex items-start gap-3.5">
+              <div className="w-10 h-10 rounded-xl bg-amber-500 text-slate-950 flex items-center justify-center shrink-0 shadow-xs">
+                <Wand2 className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-[10px] font-black uppercase tracking-wider bg-amber-500 text-slate-950 px-2 py-0.5 rounded">
+                    Otomatis &amp; Anti Salah
+                  </span>
+                  <h3 className="text-sm sm:text-base font-bold text-slate-900">
+                    Perbaiki Folder, Google Sheet (7 Tab), &amp; Pindahkan Berkas/Sheet Lama Otomatis
+                  </h3>
+                </div>
+                <p className="text-xs text-slate-700 mt-1 max-w-2xl leading-relaxed">
+                  Memindai Google Drive Anda untuk mencari semua Google Sheet lama, foto, dan berkas lama yang pernah dibuat, menggabungkan datanya tanpa kehilangan baris lama, memperbaiki ke-7 tab/header secara otomatis, lalu memindahkannya ke folder aplikasi yang rapi.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAutoRepairModalOpen(true)}
+              className="px-4 py-2.5 rounded-xl text-xs font-bold bg-[#0a0a0d] hover:bg-zinc-900 text-amber-300 border border-amber-500/40 flex items-center gap-2 shrink-0 shadow-sm transition-colors"
+            >
+              <Wand2 className="w-4 h-4 text-amber-400" />
+              <span>Jalankan Perbaikan &amp; Migrasi Otomatis</span>
+            </button>
+          </div>
+
+          {/* Direct 1P Google Workspace OAuth & Sheets Connection Card */}
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+            <div className="bg-gradient-to-r from-[#09090b] via-[#18140c] to-[#0b0b0e] text-white p-5 border-b border-amber-500/30 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div>
+                <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-400 mb-1">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Sinkronisasi Resmi Google Sheets API</span>
+                </div>
+                <h3 className="text-base font-bold text-white flex items-center gap-2">
+                  <FileSpreadsheet className="w-5 h-5 text-emerald-400" />
+                  <span>Koneksi Langsung Google Sheets (Akun Google / Resmi)</span>
+                </h3>
+                <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
+                  Hubungkan aplikasi langsung ke Google Spreadsheet menggunakan akun Google Anda tanpa perlu menyunting Google Apps Script secara manual.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                {googleNeedsAuth || !googleUser ? (
+                  <GoogleSignInButton
+                    onClick={signInGoogleSheets}
+                    disabled={isLoading}
+                    label="Sign in with Google"
+                  />
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2 bg-white/10 border border-white/15 rounded-xl px-3 py-2">
+                    <div className="text-left">
+                      <div className="text-[11px] font-bold text-emerald-300 flex items-center gap-1">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Akun Google Terhubung</span>
+                      </div>
+                      <div className="text-xs font-medium text-white">
+                        {googleUser.email || googleUser.displayName || 'Google Account'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={signOutGoogleAccount}
+                      disabled={isLoading}
+                      className="ml-1 px-2.5 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-400/30 text-[11px] font-semibold flex items-center gap-1 transition-colors"
+                      title="Putuskan Akun Google"
+                    >
+                      <LogOut className="w-3 h-3" />
+                      <span>Putuskan Akun</span>
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="p-5 space-y-4">
+              {/* Spreadsheet Status or Setup Options */}
+              {connectedSpreadsheetId ? (
+                <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[10px] font-bold uppercase tracking-wider">
+                        <CheckCircle2 className="w-3 h-3" />
+                        Spreadsheet Terhubung
+                      </span>
+                      <span className="text-[11px] font-mono text-slate-500 truncate">
+                        ID: {connectedSpreadsheetId}
+                      </span>
+                    </div>
+                    <h4 className="text-sm font-bold text-slate-900 truncate">
+                      {connectedSpreadsheetTitle || 'Database Jemaat GPI Getsemani Sorong'}
+                    </h4>
+                    <a
+                      href={getSpreadsheetUrl(connectedSpreadsheetId)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 hover:text-sky-800 hover:underline"
+                    >
+                      <span>Buka di Google Sheets</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={refreshSheetHealth}
+                      disabled={isLoading || googleNeedsAuth}
+                      className="px-3 py-2 rounded-xl text-xs font-semibold bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+                      <span>Periksa Status</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={syncData}
+                      disabled={isLoading || googleNeedsAuth}
+                      className="px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Tarik dari Google Sheet</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={pushToGoogleSheets}
+                      disabled={isLoading || googleNeedsAuth}
+                      className="px-3.5 py-2 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 flex items-center gap-1.5 shadow-xs disabled:opacity-50"
+                    >
+                      <UploadCloud className="w-4 h-4" />
+                      <span>Kirim Data ke Google Sheet</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={clearConnectedSpreadsheet}
+                      disabled={isLoading}
+                      className="px-3 py-2 rounded-xl text-xs font-semibold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 flex items-center gap-1.5"
+                    >
+                      <Unlink className="w-3.5 h-3.5" />
+                      <span>Ganti / Putuskan Sheet</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-4 rounded-xl bg-amber-50/70 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="text-xs text-amber-950">
+                    <div className="font-bold">Belum Ada Google Spreadsheet Terhubung Langsung</div>
+                    <p className="text-[11px] text-amber-800 mt-0.5">
+                      {googleNeedsAuth || !googleUser
+                        ? 'Klik tombol "Sign in with Google" di atas (mis. akun gpigetsemanisorong@gmail.com), lalu buat Spreadsheet baru otomatis atau tempel Link/ID Spreadsheet yang sudah ada.'
+                        : 'Akun Google Anda sudah aktif! Buat Spreadsheet baru 7 tab otomatis dalam 1 klik atau tempel link Google Spreadsheet Anda di bawah.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={createNewChurchSpreadsheet}
+                    disabled={isLoading || googleNeedsAuth || !googleUser}
+                    className="px-4 py-2.5 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 flex items-center gap-1.5 shadow-xs shrink-0 disabled:opacity-50"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Buat Google Spreadsheet Baru Otomatis</span>
+                  </button>
+                </div>
+              )}
+
+              {/* Link / ID Form + Quick Create Button */}
+              <form onSubmit={handleConnectSheetInput} className="space-y-2 pt-1">
+                <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                  <Link2 className="w-3.5 h-3.5 text-slate-500" />
+                  <span>Atau Tempel Link / ID Google Sheet yang Sudah Ada:</span>
+                </label>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={sheetLinkInput}
+                    onChange={(e) => setSheetLinkInput(e.target.value)}
+                    placeholder="Contoh: https://docs.google.com/spreadsheets/d/1AbC.../edit atau ID Sheet"
+                    className="flex-1 px-3 py-2 text-xs font-mono bg-slate-50 border border-slate-300 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-amber-500"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isLoading}
+                    className="px-4 py-2 text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white rounded-xl shrink-0"
+                  >
+                    Hubungkan &amp; Cek
+                  </button>
+                  {connectedSpreadsheetId && (
+                    <button
+                      type="button"
+                      onClick={createNewChurchSpreadsheet}
+                      disabled={isLoading || googleNeedsAuth || !googleUser}
+                      className="px-3.5 py-2 text-xs font-semibold bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 rounded-xl shrink-0 disabled:opacity-50"
+                    >
+                      Buat Spreadsheet Baru
+                    </button>
+                  )}
+                </div>
+              </form>
+            </div>
+          </div>
+
+          {/* Dedicated Google Drive Folder Card (Foto Jemaat, Foto Inventaris, Berkas) */}
+          <GoogleDriveFolderCard />
+
+          {/* Pending Sync Alert & Auto-Sync Control */}
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
+                pendingSyncCount > 0 ? 'bg-amber-50 text-amber-600 border-amber-200' : 'bg-emerald-50 text-emerald-600 border-emerald-200'
+              }`}>
+                <RefreshCw className="w-4 h-4" />
+              </div>
+              <div className="text-xs">
+                <div className="font-bold text-slate-900">
+                  {pendingSyncCount > 0
+                    ? `Ada ${pendingSyncCount} Perubahan Lokal Belum Disinkronkan ke Google Sheets`
+                    : 'Status Sinkronisasi: Seluruh Data Lokal Terkini'}
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  {connectedSpreadsheetId
+                    ? `Mode Auto-Sync (tarik pembaruan baca-saja setiap 5 menit) saat ini ${autoSyncEnabled ? 'Aktif' : 'Nonaktif'}. Pengiriman data keluar selalu meminta konfirmasi.`
+                    : `Mode Auto-Sync latar belakang setiap 5 menit saat ini ${autoSyncEnabled ? 'Aktif' : 'Nonaktif'}.`}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
               <button
-                onClick={refreshSheetHealth}
-                disabled={isLoading}
-                className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/20 text-white border border-white/20 flex items-center gap-1.5"
+                type="button"
+                onClick={() => {
+                  setAutoSyncEnabled(!autoSyncEnabled);
+                  addToast(
+                    'info',
+                    'Auto-Sync Diperbarui',
+                    !autoSyncEnabled
+                      ? 'Auto-Sync berkala tiap 5 menit diaktifkan.'
+                      : 'Auto-Sync berkala dinonaktifkan.'
+                  );
+                }}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
+                  autoSyncEnabled
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                    : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200'
+                }`}
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-                <span>Periksa Status Sheet</span>
+                Auto-Sync: {autoSyncEnabled ? 'ON' : 'OFF'}
               </button>
-              <button
-                onClick={pushToGoogleSheets}
-                disabled={isLoading}
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 flex items-center gap-1.5 shadow-xs"
-              >
-                <UploadCloud className="w-4 h-4" />
-                <span>Kirim {users.length} User & {jemaat.length} Jemaat ke Sheets</span>
-              </button>
-              <button
-                onClick={syncData}
-                disabled={isLoading}
-                className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-500 hover:bg-emerald-400 text-slate-950 flex items-center gap-1.5"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>Tarik dari Sheets</span>
-              </button>
+              {pendingSyncCount > 0 && (
+                <button
+                  type="button"
+                  onClick={pushToGoogleSheets}
+                  disabled={isLoading}
+                  className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950"
+                >
+                  Kirim Sekarang ({pendingSyncCount})
+                </button>
+              )}
             </div>
           </div>
 
           {/* Diagnostic Cards per Sheet */}
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 space-y-3">
-            <div className="flex items-center justify-between">
-              <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                Hasil Diagnostik 5 Tab Google Sheets
-              </h4>
-              <span className="text-[11px] text-slate-500">
-                Otomatis memeriksa baris header & isi data
-              </span>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                  Hasil Diagnostik 7 Tab Google Sheets (v2.0)
+                </h4>
+                <span className="text-[11px] text-slate-500">
+                  Sumber pemeriksaan saat ini: {connectedSpreadsheetId ? `Google Sheets API (${connectedSpreadsheetTitle || connectedSpreadsheetId})` : 'Endpoint Apps Script (/exec)'}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={refreshSheetHealth}
+                  disabled={isLoading}
+                  className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-800 flex items-center gap-1.5"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+                  <span>Periksa Status Sheet</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={pushToGoogleSheets}
+                  disabled={isLoading}
+                  className="px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 flex items-center gap-1.5"
+                >
+                  <UploadCloud className="w-3.5 h-3.5" />
+                  <span>Kirim {users.length} User &amp; {jemaat.length} Jemaat</span>
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
               {sheetHealth.length === 0 ? (
                 <div className="col-span-full py-6 text-center text-xs text-slate-500">
-                  Klik "Periksa Status Sheet" untuk mengecek kondisi Google Sheets secara langsung.
+                  {connectedSpreadsheetId && googleNeedsAuth
+                    ? 'Silakan klik "Sign in with Google" terlebih dahulu untuk memeriksa 7 tab pada Spreadsheet Anda.'
+                    : 'Klik "Periksa Status Sheet" untuk mengecek kondisi Google Sheets secara langsung.'}
                 </div>
               ) : (
                 sheetHealth.map((s) => (
@@ -465,89 +922,106 @@ export const UsersAndSyncView: React.FC = () => {
             </div>
           </div>
 
-          {/* One-Click Apps Script Fix Guide */}
-          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          {/* Collapsible Legacy Apps Script Fix Guide */}
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowLegacyAppsScript((prev) => !prev)}
+              className="w-full p-4 sm:p-5 flex items-center justify-between text-left hover:bg-slate-50 transition-colors"
+            >
               <div>
                 <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                   <Code className="w-4 h-4 text-amber-600" />
-                  <span>Script Google Apps Script (Code.gs) Perbaikan Otomatis</span>
+                  <span>Alternatif Tambahan: Integrasi Google Apps Script (/exec) Tanpa Login Google</span>
                 </h4>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Jika sheet <strong>Users</strong> atau <strong>Jemaat</strong> belum tersinkron, salin kode <code>Code.gs</code> ini ke editor Apps Script Google Spreadsheet Anda lalu jalankan fungsi <code>setupSemuaSheetDanUser</code> satu kali.
+                  Opsional jika ingin memakai URL Web App Apps Script (<code>Code.gs</code> v2.0) sebagai jalur cadangan.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  handleCopy('apps-script', GOOGLE_APPS_SCRIPT_CODE, 'Kode Google Apps Script (Code.gs)')
-                }
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-[#0a0a0d] hover:bg-zinc-900 border border-amber-500/35 text-amber-300 flex items-center gap-1.5 shrink-0 transition-colors"
-              >
-                {copiedId === 'apps-script' ? (
-                  <>
-                    <Check className="w-4 h-4 text-emerald-400" />
-                    <span>Code.gs Tersalin!</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-4 h-4 text-amber-400" />
-                    <span>Salin Code.gs Lengkap</span>
-                  </>
-                )}
-              </button>
-            </div>
+              <div className="p-1.5 rounded-lg bg-slate-100 text-slate-600 shrink-0">
+                {showLegacyAppsScript ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+              </div>
+            </button>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs bg-slate-50 p-3.5 rounded-xl border border-slate-200">
-              <div>
-                <span className="font-bold text-slate-800 block">Langkah 1</span>
-                <span className="text-slate-600">Buka Google Spreadsheet → Ekstensi → Apps Script → Ganti kode dengan script di samping.</span>
-              </div>
-              <div>
-                <span className="font-bold text-slate-800 block">Langkah 2</span>
-                <span className="text-slate-600">Pilih fungsi <code>setupSemuaSheetDanUser</code> lalu klik <strong>Run</strong> (otomatis membuat header 5 sheet & 4 User resmi).</span>
-              </div>
-              <div>
-                <span className="font-bold text-slate-800 block">Langkah 3</span>
-                <span className="text-slate-600">Deploy Web App (Who has access: Anyone), lalu klik tombol <strong>Kirim User & Jemaat ke Sheets</strong> di atas.</span>
-              </div>
-            </div>
-
-            {/* Endpoint URL Config */}
-            <div className="pt-2 border-t border-slate-100 space-y-2">
-              <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                <Link2 className="w-3.5 h-3.5 text-slate-500" />
-                <span>URL Endpoint Google Apps Script (/exec):</span>
-              </label>
-              <div className="flex flex-col sm:flex-row gap-2">
-                <input
-                  type="url"
-                  value={customApiUrl}
-                  onChange={(e) => setCustomApiUrl(e.target.value)}
-                  className="flex-1 px-3 py-2 text-xs font-mono bg-slate-50 border border-slate-300 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-amber-500"
-                />
-                <button
-                  type="button"
-                  onClick={handleSaveApiUrl}
-                  className="px-4 py-2 text-xs font-semibold bg-slate-800 hover:bg-slate-900 text-white rounded-xl shrink-0"
-                >
-                  Simpan URL
-                </button>
-                {customApiUrl !== DEFAULT_API_URL && (
+            {showLegacyAppsScript && (
+              <div className="p-5 pt-0 border-t border-slate-100 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4">
+                  <p className="text-xs text-slate-600">
+                    Salin kode <code>Code.gs</code> ini ke editor Apps Script Google Spreadsheet Anda lalu jalankan fungsi <code>setupSemuaSheetDanUser</code> satu kali.
+                  </p>
                   <button
                     type="button"
-                    onClick={() => {
-                      setCustomApiUrl(DEFAULT_API_URL);
-                      setApiUrl(DEFAULT_API_URL);
-                      addToast('info', 'URL Direset', 'Kembali menggunakan URL Apps Script default.');
-                    }}
-                    className="px-3 py-2 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl shrink-0"
+                    onClick={() =>
+                      handleCopy('apps-script', GOOGLE_APPS_SCRIPT_CODE, 'Kode Google Apps Script (Code.gs)')
+                    }
+                    className="px-4 py-2 rounded-xl text-xs font-bold bg-[#0a0a0d] hover:bg-zinc-900 border border-amber-500/35 text-amber-300 flex items-center gap-1.5 shrink-0 transition-colors"
                   >
-                    Default
+                    {copiedId === 'apps-script' ? (
+                      <>
+                        <Check className="w-4 h-4 text-emerald-400" />
+                        <span>Code.gs Tersalin!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-4 h-4 text-amber-400" />
+                        <span>Salin Code.gs Lengkap</span>
+                      </>
+                    )}
                   </button>
-                )}
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+                  <div>
+                    <span className="font-bold text-slate-800 block">Langkah 1</span>
+                    <span className="text-slate-600">Buka Google Spreadsheet → Ekstensi → Apps Script → Ganti kode dengan script di atas.</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-slate-800 block">Langkah 2</span>
+                    <span className="text-slate-600">Pilih fungsi <code>setupSemuaSheetDanUser</code> lalu klik <strong>Run</strong> (otomatis upgrade 7 sheet termasuk kolom baru &amp; 4 User resmi tanpa menghapus data).</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-slate-800 block">Langkah 3</span>
+                    <span className="text-slate-600">Deploy Web App (Who has access: Anyone), lalu tempel URL <code>/exec</code> di bawah ini.</span>
+                  </div>
+                </div>
+
+                {/* Endpoint URL Config */}
+                <div className="pt-2 border-t border-slate-100 space-y-2">
+                  <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                    <Link2 className="w-3.5 h-3.5 text-slate-500" />
+                    <span>URL Endpoint Google Apps Script (/exec):</span>
+                  </label>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="url"
+                      value={customApiUrl}
+                      onChange={(e) => setCustomApiUrl(e.target.value)}
+                      className="flex-1 px-3 py-2 text-xs font-mono bg-slate-50 border border-slate-300 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-amber-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSaveApiUrl}
+                      className="px-4 py-2 text-xs font-semibold bg-slate-800 hover:bg-slate-900 text-white rounded-xl shrink-0"
+                    >
+                      Simpan URL
+                    </button>
+                    {customApiUrl !== DEFAULT_API_URL && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCustomApiUrl(DEFAULT_API_URL);
+                          setApiUrl(DEFAULT_API_URL);
+                          addToast('info', 'URL Direset', 'Kembali menggunakan URL Apps Script default.');
+                        }}
+                        className="px-3 py-2 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl shrink-0"
+                      >
+                        Default
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
           {/* JSON Database Backup & Restore Card */}

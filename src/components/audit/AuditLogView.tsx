@@ -26,12 +26,18 @@ export interface AuditLog {
     | 'TAMBAH_JEMAAT' 
     | 'EDIT_JEMAAT' 
     | 'HAPUS_JEMAAT' 
+    | 'IMPOR_JEMAAT'
     | 'EDIT_KK' 
     | 'TAMBAH_KUNJUNGAN' 
     | 'TAMBAH_MUTASI' 
+    | 'CETAK_SURAT'
+    | 'CETAK_BATCH_KTP'
+    | 'CATAT_DIAKONIA'
+    | 'SINKRON_SHEETS'
     | 'BACKUP_DB' 
     | 'RESTORE_DB' 
-    | 'LOGIN';
+    | 'LOGIN'
+    | 'LOGOUT';
   description: string;
 }
 
@@ -93,6 +99,20 @@ export const AuditLogView: React.FC = () => {
         return <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-300">Kunjungan Pastoral</span>;
       case 'TAMBAH_MUTASI':
         return <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300 border border-purple-300">Mutasi Anggota</span>;
+      case 'IMPOR_JEMAAT':
+        return <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300 border border-teal-300">Impor Massal Jemaat</span>;
+      case 'CETAK_SURAT':
+        return <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-cyan-100 text-cyan-800 dark:bg-cyan-950/60 dark:text-cyan-300 border border-cyan-300">Cetak Surat Resmi</span>;
+      case 'CETAK_BATCH_KTP':
+        return <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300">Cetak Batch e-KTP</span>;
+      case 'CATAT_DIAKONIA':
+        return <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-300">Penyaluran Diakonia</span>;
+      case 'SINKRON_SHEETS':
+        return <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-300">Sinkronisasi Sheets</span>;
+      case 'LOGIN':
+        return <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-300">Login Sistem</span>;
+      case 'LOGOUT':
+        return <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-zinc-200 text-zinc-800 dark:bg-zinc-800 dark:text-zinc-300 border border-zinc-400">Logout Sistem</span>;
       case 'BACKUP_DB':
       case 'RESTORE_DB':
         return <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-200 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200 border border-amber-400">Arsip Database</span>;
@@ -203,9 +223,16 @@ export const AuditLogView: React.FC = () => {
             <option value="TAMBAH_JEMAAT">Tambah Jemaat</option>
             <option value="EDIT_JEMAAT">Edit Jemaat</option>
             <option value="HAPUS_JEMAAT">Hapus Jemaat</option>
+            <option value="IMPOR_JEMAAT">Impor Massal Jemaat</option>
             <option value="EDIT_KK">Ubah Data KK</option>
             <option value="TAMBAH_KUNJUNGAN">Kunjungan Pastoral</option>
             <option value="TAMBAH_MUTASI">Mutasi Anggota</option>
+            <option value="CETAK_SURAT">Cetak Surat Resmi</option>
+            <option value="CETAK_BATCH_KTP">Cetak Batch e-KTP</option>
+            <option value="CATAT_DIAKONIA">Penyaluran Diakonia</option>
+            <option value="SINKRON_SHEETS">Sinkronisasi Sheets</option>
+            <option value="LOGIN">Login Sistem</option>
+            <option value="LOGOUT">Logout Sistem</option>
             <option value="BACKUP_DB">Arsip / Backup DB</option>
             <option value="RESTORE_DB">Restore DB</option>
           </select>

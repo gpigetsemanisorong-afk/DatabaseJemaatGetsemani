@@ -1,0 +1,30 @@
+{
+  "updatedAt": "2026-12-05T22:20:08.164Z",
+  "books": [
+    {
+      "code": "KJ",
+      "total": 502,
+      "withLyrics": 502
+    },
+    {
+      "code": "PKJ",
+      "total": 308,
+      "withLyrics": 308
+    },
+    {
+      "code": "NKB",
+      "total": 239,
+      "withLyrics": 239
+    },
+    {
+      "code": "DSL",
+      "total": 226,
+      "withLyrics": 5
+    },
+    {
+      "code": "NR",
+      "total": 200,
+      "withLyrics": 199
+    }
+  ]
+}

@@ -1,10 +1,11 @@
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback, ReactNode } from 'react';
 import {
   User,
   Jemaat,
   KunjunganPastoral,
   Inventaris,
   Mutasi,
+  DiakoniaPenyaluran,
   ToastMessage,
   UserRole,
 } from '../types';
@@ -19,6 +20,34 @@ import {
   SheetHealthStatus,
   AppDatabase,
 } from '../services/api';
+import {
+  initGoogleSheetsAuth,
+  signInWithGoogleSheets,
+  signOutGoogleSheets,
+  getGoogleAccessToken,
+  clearGoogleAccessToken,
+} from '../services/googleAuth';
+import {
+  extractSpreadsheetId,
+  getSpreadsheetUrl,
+  createChurchSpreadsheet,
+  checkSpreadsheetHealthDirect,
+  pullFromGoogleSheetsDirect,
+  pushToGoogleSheetsDirect,
+  repairAndMergeSpreadsheetDirect,
+} from '../services/googleSheetsDirect';
+import {
+  DriveFolderStructure,
+  DriveFileEntry,
+  DriveCandidateItem,
+  ensureChurchDriveFolders,
+  listDriveFolderFiles,
+  uploadFileToDriveFolder,
+  deleteDriveFileById,
+  discoverLegacyDriveItems,
+  moveDriveFileToFolder,
+} from '../services/googleDriveService';
+import type { User as FirebaseUser } from 'firebase/auth';
 import { AuditLog } from '../components/audit/AuditLogView';
 
 export type ActiveMenu =
@@ -51,22 +80,98 @@ interface AppContextType {
   kunjungan: KunjunganPastoral[];
   inventaris: Inventaris[];
   mutasi: Mutasi[];
+  diakonia: DiakoniaPenyaluran[];
   auditLogs: AuditLog[];
-  addAuditLog: (actionType: AuditLog['actionType'], description: string) => void;
+  addAuditLog: (actionType: AuditLog['actionType'], description: string, overrideUser?: User) => void;
   lastSync: string | null;
   isOnline: boolean;
   isLoading: boolean;
+  pendingSyncCount: number;
+  autoSyncEnabled: boolean;
+  setAutoSyncEnabled: (v: boolean) => void;
   toasts: ToastMessage[];
   addToast: (type: 'success' | 'error' | 'info' | 'warning', title: string, message: string) => void;
   removeToast: (id: string) => void;
   login: (username: string, password?: string) => boolean;
-  logout: () => void;
+  logout: (isAuto?: boolean) => void;
+  idleTimeoutMinutes: number;
+  setIdleTimeoutMinutes: (mins: number) => void;
+  idleWarningSeconds: number | null;
+  resetIdleTimer: () => void;
+  isUsingDefaultPassword: boolean;
+  usersWithDefaultPasswords: User[];
   syncData: () => Promise<void>;
   resetAllData: () => Promise<boolean>;
   sheetHealth: SheetHealthStatus[];
   refreshSheetHealth: () => Promise<SheetHealthStatus[]>;
   pushToGoogleSheets: () => Promise<boolean>;
+  confirmPushModalOpen: boolean;
+  setConfirmPushModalOpen: (open: boolean) => void;
+  executeDirectPushToGoogleSheets: () => Promise<boolean>;
   restoreDatabase: (imported: Partial<AppDatabase>) => void;
+
+  // 1P Google Workspace OAuth & Direct Google Sheets API
+  googleUser: FirebaseUser | null;
+  googleNeedsAuth: boolean;
+  connectedSpreadsheetId: string;
+  connectedSpreadsheetTitle: string;
+  setConnectedSpreadsheet: (idOrUrl: string, customTitle?: string) => void;
+  clearConnectedSpreadsheet: () => void;
+  signInGoogleSheets: () => Promise<boolean>;
+  signOutGoogleAccount: () => Promise<void>;
+  createNewChurchSpreadsheet: () => Promise<{ spreadsheetId: string; url: string } | null>;
+  usersSyncTab: 'users' | 'sync';
+  setUsersSyncTab: (tab: 'users' | 'sync') => void;
+  openGoogleSheetsSettings: () => void;
+
+  // 1P Google Drive App Folder Integration
+  driveFolders: DriveFolderStructure | null;
+  driveFiles: {
+    jemaat: DriveFileEntry[];
+    inventaris: DriveFileEntry[];
+    berkas: DriveFileEntry[];
+  };
+  isDriveLoading: boolean;
+  driveSyncConfirmOpen: boolean;
+  setDriveSyncConfirmOpen: (open: boolean) => void;
+  driveDeleteTarget: DriveFileEntry | null;
+  setDriveDeleteTarget: (file: DriveFileEntry | null) => void;
+  initializeChurchDriveFolders: () => Promise<DriveFolderStructure | null>;
+  refreshDriveFiles: (foldersOverride?: DriveFolderStructure | null) => Promise<void>;
+  uploadSingleFileToDrive: (
+    category: 'jemaat' | 'inventaris' | 'berkas',
+    fileName: string,
+    content: Blob | File | string,
+    description?: string
+  ) => Promise<DriveFileEntry | null>;
+  executeBatchSyncToDrive: () => Promise<boolean>;
+  executeDeleteDriveFile: () => Promise<boolean>;
+  backupJsonArchiveToDrive: () => Promise<DriveFileEntry | null>;
+  clearDriveFoldersConfig: () => void;
+  autoRepairModalOpen: boolean;
+  setAutoRepairModalOpen: (open: boolean) => void;
+  scanLegacyGoogleDriveItems: () => Promise<{
+    folders: DriveFolderStructure;
+    spreadsheets: DriveCandidateItem[];
+    files: DriveCandidateItem[];
+    legacyFoldersCount: number;
+  } | null>;
+  executeAutoRepairAndMigration: (params: {
+    primarySpreadsheetId: string | 'CREATE_NEW';
+    archiveSpreadsheetIds: string[];
+    selectedFiles: DriveCandidateItem[];
+    uploadLocalPhotos: boolean;
+  }) => Promise<{
+    primarySpreadsheetId: string;
+    primarySpreadsheetTitle: string;
+    primarySpreadsheetUrl: string;
+    rootFolderUrl: string;
+    movedSheetsCount: number;
+    movedFilesCount: number;
+    uploadedPhotosCount: number;
+    createdTabsCount: number;
+    rescuedRowsCount: number;
+  } | null>;
 
   // Users actions
   addUser: (data: Omit<User, 'id'>) => Promise<boolean>;
@@ -77,6 +182,7 @@ interface AppContextType {
   addJemaat: (data: Omit<Jemaat, 'id'>) => Promise<boolean>;
   updateJemaat: (id: string, data: Partial<Jemaat>) => Promise<boolean>;
   deleteJemaat: (id: string) => Promise<boolean>;
+  importJemaatBulk: (records: Omit<Jemaat, 'id'>[]) => Promise<{ added: number; skipped: number }>;
 
   // Kunjungan actions
   addKunjungan: (data: Omit<KunjunganPastoral, 'id'>) => Promise<boolean>;
@@ -91,6 +197,10 @@ interface AppContextType {
   // Mutasi actions
   addMutasi: (data: Omit<Mutasi, 'id'>, newNkkForMarriage?: string) => Promise<boolean>;
   deleteMutasi: (id: string) => Promise<boolean>;
+
+  // Diakonia Penyaluran actions
+  addDiakoniaPenyaluran: (data: Omit<DiakoniaPenyaluran, 'id'>) => Promise<boolean>;
+  deleteDiakoniaPenyaluran: (id: string) => Promise<boolean>;
 
   // Permissions helpers
   canDelete: boolean;
@@ -114,6 +224,13 @@ const AppContext = createContext<AppContextType | undefined>(undefined);
 
 const AUTH_USER_KEY = 'gpi_getsemani_auth_user_v1';
 const THEME_STORAGE_KEY = 'gpi_getsemani_theme_v1';
+const IDLE_TIMEOUT_KEY = 'gpi_getsemani_idle_timeout_min_v1';
+const PENDING_SYNC_KEY = 'gpi_getsemani_pending_sync_v1';
+const AUTO_SYNC_KEY = 'gpi_getsemani_auto_sync_v1';
+const GSHEET_ID_KEY = 'gpi_getsemani_gsheet_id_v1';
+const GSHEET_TITLE_KEY = 'gpi_getsemani_gsheet_title_v1';
+const GDRIVE_FOLDERS_KEY = 'gpi_getsemani_gdrive_folders_v1';
+const DEFAULT_PASSWORDS = ['admin123', 'phmj123', '123456'];
 
 export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [theme, setThemeState] = useState<ThemeMode>(() => {
@@ -147,11 +264,81 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [kunjungan, setKunjungan] = useState<KunjunganPastoral[]>([]);
   const [inventaris, setInventaris] = useState<Inventaris[]>([]);
   const [mutasi, setMutasi] = useState<Mutasi[]>([]);
+  const [diakonia, setDiakonia] = useState<DiakoniaPenyaluran[]>([]);
   const [lastSync, setLastSync] = useState<string | null>(null);
   const [isOnline, setIsOnline] = useState<boolean>(true);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [sheetHealth, setSheetHealth] = useState<SheetHealthStatus[]>([]);
+  const [confirmPushModalOpen, setConfirmPushModalOpen] = useState<boolean>(false);
+  const [usersSyncTab, setUsersSyncTab] = useState<'users' | 'sync'>('users');
+  const [googleUser, setGoogleUser] = useState<FirebaseUser | null>(null);
+  const [googleNeedsAuth, setGoogleNeedsAuth] = useState<boolean>(true);
+  const [connectedSpreadsheetId, setConnectedSpreadsheetId] = useState<string>(() => {
+    try {
+      return localStorage.getItem(GSHEET_ID_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [connectedSpreadsheetTitle, setConnectedSpreadsheetTitle] = useState<string>(() => {
+    try {
+      return localStorage.getItem(GSHEET_TITLE_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [driveFolders, setDriveFolders] = useState<DriveFolderStructure | null>(() => {
+    try {
+      const saved = localStorage.getItem(GDRIVE_FOLDERS_KEY);
+      return saved ? (JSON.parse(saved) as DriveFolderStructure) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [driveFiles, setDriveFiles] = useState<{
+    jemaat: DriveFileEntry[];
+    inventaris: DriveFileEntry[];
+    berkas: DriveFileEntry[];
+  }>({ jemaat: [], inventaris: [], berkas: [] });
+  const [isDriveLoading, setIsDriveLoading] = useState<boolean>(false);
+  const [driveSyncConfirmOpen, setDriveSyncConfirmOpen] = useState<boolean>(false);
+  const [driveDeleteTarget, setDriveDeleteTarget] = useState<DriveFileEntry | null>(null);
+  const [autoRepairModalOpen, setAutoRepairModalOpen] = useState<boolean>(false);
+  const [pendingSyncCount, setPendingSyncCountState] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem(PENDING_SYNC_KEY);
+      const num = saved ? parseInt(saved, 10) : 0;
+      return isNaN(num) ? 0 : Math.max(0, num);
+    } catch {
+      return 0;
+    }
+  });
+  const [autoSyncEnabled, setAutoSyncEnabledState] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(AUTO_SYNC_KEY);
+      return saved === 'false' ? false : true;
+    } catch {
+      return true;
+    }
+  });
+
+  const updatePendingSyncCount = useCallback((deltaOrZero: number | 'reset') => {
+    setPendingSyncCountState((prev) => {
+      const next = deltaOrZero === 'reset' ? 0 : Math.max(0, prev + deltaOrZero);
+      try {
+        localStorage.setItem(PENDING_SYNC_KEY, String(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  const setAutoSyncEnabled = (val: boolean) => {
+    setAutoSyncEnabledState(val);
+    try {
+      localStorage.setItem(AUTO_SYNC_KEY, String(val));
+    } catch {}
+  };
 
   const AUDIT_STORAGE_KEY = 'gpi_getsemani_audit_logs_v1';
   const INITIAL_AUDIT_LOGS: AuditLog[] = [
@@ -194,13 +381,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return INITIAL_AUDIT_LOGS;
   });
 
-  const addAuditLog = (actionType: AuditLog['actionType'], description: string) => {
+  const addAuditLog = (actionType: AuditLog['actionType'], description: string, overrideUser?: User) => {
+    const actor = overrideUser || currentUser;
     const newLog: AuditLog = {
       id: `log-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       timestamp: new Date().toISOString(),
-      username: currentUser?.username || 'superadmin',
-      nama: currentUser?.nama || 'Pdt. Dr. J. Rumbiak, M.Th',
-      role: currentUser?.role || 'Super Admin',
+      username: actor?.username || 'system',
+      nama: actor?.nama || 'Sistem Gereja',
+      role: actor?.role || 'System',
       actionType,
       description,
     };
@@ -211,6 +399,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       } catch {}
       return updated;
     });
+
+    // Quietly push Audit Log to Google Sheets (non-blocking)
+    postActionToAppsScript('ADD', 'Audit_Logs', newLog as unknown as Record<string, unknown>).catch(() => {});
   };
 
   const [selectedNkkForKK, setSelectedNkkForKK] = useState<string | null>(null);
@@ -225,6 +416,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setKunjungan(db.kunjungan);
     setInventaris(db.inventaris);
     setMutasi(db.mutasi);
+    setDiakonia(db.diakonia || []);
     setLastSync(db.lastSync);
     setIsOnline(db.isOnline);
 
@@ -242,18 +434,41 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setCurrentUser(null);
     }
 
-    // Background sync on initial startup
-    syncWithGoogleSheets(db).then((res) => {
+    // Listen to Firebase Auth state for Google Sheets in-memory OAuth token
+    const unsubscribeGoogleAuth = initGoogleSheetsAuth(
+      (user) => {
+        setGoogleUser(user);
+        setGoogleNeedsAuth(false);
+      },
+      (user) => {
+        setGoogleUser(user);
+        setGoogleNeedsAuth(true);
+      }
+    );
+
+    // Background sync on initial startup (Apps Script fallback if direct OAuth token not active yet)
+    syncWithGoogleSheets({ ...db, auditLogs }).then((res) => {
       if (res.updatedDb) {
         setUsers(res.updatedDb.users);
         setJemaat(res.updatedDb.jemaat);
         setKunjungan(res.updatedDb.kunjungan);
         setInventaris(res.updatedDb.inventaris);
         setMutasi(res.updatedDb.mutasi);
+        setDiakonia(res.updatedDb.diakonia || []);
+        if (res.updatedDb.auditLogs) {
+          setAuditLogs(res.updatedDb.auditLogs);
+          try {
+            localStorage.setItem(AUDIT_STORAGE_KEY, JSON.stringify(res.updatedDb.auditLogs));
+          } catch {}
+        }
         setLastSync(res.updatedDb.lastSync);
         setIsOnline(res.updatedDb.isOnline);
       }
     });
+
+    return () => {
+      unsubscribeGoogleAuth();
+    };
   }, []);
 
   const addToast = (type: 'success' | 'error' | 'info' | 'warning', title: string, message: string) => {
@@ -278,22 +493,809 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setCurrentUser(found);
       localStorage.setItem(AUTH_USER_KEY, JSON.stringify(found));
       addToast('success', 'Login Berhasil', `Selamat datang, ${found.nama} (${found.role})`);
+      addAuditLog('LOGIN', `Berhasil masuk ke sistem sebagai ${found.role}`, found);
       return true;
     }
     addToast('error', 'Login Gagal', 'Username atau password tidak cocok');
     return false;
   };
 
-  const logout = () => {
+  const logout = useCallback((isAuto = false) => {
+    if (currentUser) {
+      addAuditLog(
+        'LOGOUT',
+        isAuto
+          ? `Sesi berakhir otomatis karena tidak ada aktivitas (Auto-Logout)`
+          : `Keluar dari sistem secara manual`,
+        currentUser
+      );
+    }
     setCurrentUser(null);
+    setIdleWarningSeconds(null);
     localStorage.removeItem(AUTH_USER_KEY);
-    addToast('info', 'Logout', 'Anda telah keluar dari sistem.');
+    addToast(
+      isAuto ? 'warning' : 'info',
+      isAuto ? 'Sesi Berakhir Otomatis' : 'Logout',
+      isAuto
+        ? 'Anda dikeluarkan otomatis demi keamanan karena tidak ada aktivitas.'
+        : 'Anda telah keluar dari sistem.'
+    );
+  }, [currentUser]);
+
+  // Idle session timeout management
+  const [idleTimeoutMinutes, setIdleTimeoutMinutesState] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem(IDLE_TIMEOUT_KEY);
+      if (saved !== null) {
+        const parsed = parseInt(saved, 10);
+        if (!isNaN(parsed) && parsed >= 0) return parsed;
+      }
+    } catch {}
+    return 15; // Default 15 minutes for production safety
+  });
+
+  const setIdleTimeoutMinutes = (mins: number) => {
+    setIdleTimeoutMinutesState(mins);
+    try {
+      localStorage.setItem(IDLE_TIMEOUT_KEY, String(mins));
+    } catch {}
+    setIdleWarningSeconds(null);
+  };
+
+  const [idleWarningSeconds, setIdleWarningSeconds] = useState<number | null>(null);
+  const lastActivityRef = useRef<number>(Date.now());
+
+  const resetIdleTimer = useCallback(() => {
+    lastActivityRef.current = Date.now();
+    setIdleWarningSeconds(null);
+  }, []);
+
+  useEffect(() => {
+    if (!currentUser || idleTimeoutMinutes <= 0) {
+      setIdleWarningSeconds(null);
+      return;
+    }
+
+    lastActivityRef.current = Date.now();
+
+    const handleActivity = () => {
+      // Only silently reset if not currently showing the 60s countdown modal
+      if (Date.now() - lastActivityRef.current < (idleTimeoutMinutes * 60 - 60) * 1000) {
+        lastActivityRef.current = Date.now();
+      }
+    };
+
+    const events = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll'];
+    events.forEach((ev) => window.addEventListener(ev, handleActivity, { passive: true }));
+
+    const interval = setInterval(() => {
+      const elapsedSec = Math.floor((Date.now() - lastActivityRef.current) / 1000);
+      const limitSec = idleTimeoutMinutes * 60;
+      const remainingSec = limitSec - elapsedSec;
+
+      if (remainingSec <= 0) {
+        clearInterval(interval);
+        logout(true);
+      } else if (remainingSec <= 60) {
+        setIdleWarningSeconds(remainingSec);
+      } else {
+        setIdleWarningSeconds(null);
+      }
+    }, 1000);
+
+    return () => {
+      events.forEach((ev) => window.removeEventListener(ev, handleActivity));
+      clearInterval(interval);
+    };
+  }, [currentUser, idleTimeoutMinutes, logout]);
+
+  // Default password detector
+  const usersWithDefaultPasswords = users.filter((u) =>
+    DEFAULT_PASSWORDS.includes((u.password || '').trim())
+  );
+  const isUsingDefaultPassword = currentUser
+    ? DEFAULT_PASSWORDS.includes((currentUser.password || '').trim())
+    : false;
+
+  const setConnectedSpreadsheet = (idOrUrl: string, customTitle?: string) => {
+    const cleanId = extractSpreadsheetId(idOrUrl);
+    setConnectedSpreadsheetId(cleanId);
+    try {
+      if (cleanId) localStorage.setItem(GSHEET_ID_KEY, cleanId);
+      else localStorage.removeItem(GSHEET_ID_KEY);
+      if (customTitle !== undefined) {
+        setConnectedSpreadsheetTitle(customTitle);
+        if (customTitle) localStorage.setItem(GSHEET_TITLE_KEY, customTitle);
+        else localStorage.removeItem(GSHEET_TITLE_KEY);
+      }
+    } catch {}
+  };
+
+  const clearConnectedSpreadsheet = () => {
+    setConnectedSpreadsheetId('');
+    setConnectedSpreadsheetTitle('');
+    setSheetHealth([]);
+    try {
+      localStorage.removeItem(GSHEET_ID_KEY);
+      localStorage.removeItem(GSHEET_TITLE_KEY);
+    } catch {}
+  };
+
+  const openGoogleSheetsSettings = () => {
+    setUsersSyncTab('sync');
+    setActiveMenu('kelola-users');
+  };
+
+  const signInGoogleSheetsHandler = async (): Promise<boolean> => {
+    setIsLoading(true);
+    try {
+      const res = await signInWithGoogleSheets();
+      if (res) {
+        setGoogleUser(res.user);
+        setGoogleNeedsAuth(false);
+        addToast(
+          'success',
+          'Akun Google Terhubung',
+          `Terautentikasi sebagai ${res.user.email || res.user.displayName || 'Pengguna Google'}.`
+        );
+        if (connectedSpreadsheetId) {
+          try {
+            const check = await checkSpreadsheetHealthDirect(res.accessToken, connectedSpreadsheetId);
+            setConnectedSpreadsheetTitle(check.title);
+            localStorage.setItem(GSHEET_TITLE_KEY, check.title);
+            setSheetHealth(check.health);
+          } catch {
+            // Keep signed in; user can inspect or pick another spreadsheet
+          }
+        }
+        if (driveFolders) {
+          try {
+            const [jFiles, iFiles, bFiles] = await Promise.all([
+              listDriveFolderFiles(res.accessToken, driveFolders.fotoJemaatFolderId, 'jemaat'),
+              listDriveFolderFiles(res.accessToken, driveFolders.fotoInventarisFolderId, 'inventaris'),
+              listDriveFolderFiles(res.accessToken, driveFolders.berkasFolderId, 'berkas'),
+            ]);
+            setDriveFiles({ jemaat: jFiles, inventaris: iFiles, berkas: bFiles });
+          } catch {
+            // User can refresh manually once Drive scope is consented
+          }
+        }
+        return true;
+      }
+      return false;
+    } catch (err) {
+      addToast(
+        'error',
+        'Gagal Masuk dengan Google',
+        err instanceof Error ? err.message : 'Autentikasi Google dibatalkan atau gagal.'
+      );
+      return false;
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const signOutGoogleAccount = async () => {
+    await signOutGoogleSheets();
+    clearGoogleAccessToken();
+    setGoogleUser(null);
+    setGoogleNeedsAuth(true);
+    addToast('info', 'Koneksi Google Diputus', 'Sesi akun Google Sheets telah keluar.');
+  };
+
+  const createNewChurchSpreadsheet = async (): Promise<{ spreadsheetId: string; url: string } | null> => {
+    const token = getGoogleAccessToken();
+    if (!token) {
+      setGoogleNeedsAuth(true);
+      addToast('warning', 'Perlu Masuk dengan Google', 'Silakan klik "Sign in with Google" terlebih dahulu.');
+      return null;
+    }
+    setIsLoading(true);
+    try {
+      const created = await createChurchSpreadsheet(token, 'Database Jemaat GPI Getsemani Sorong');
+      setConnectedSpreadsheet(created.spreadsheetId, created.title);
+      const healthRes = await checkSpreadsheetHealthDirect(token, created.spreadsheetId);
+      setSheetHealth(healthRes.health);
+      addToast(
+        'success',
+        'Spreadsheet Baru Dibuat',
+        `Spreadsheet "${created.title}" dengan 7 tab siap digunakan! Klik "Kirim Data ke Google Sheets" untuk mengisi data awal.`
+      );
+      addAuditLog('SINKRON_SHEETS', `Membuat Google Spreadsheet baru: ${created.title} (${created.spreadsheetId})`);
+      return { spreadsheetId: created.spreadsheetId, url: created.url };
+    } catch (err: unknown) {
+      const status = (err as { status?: number })?.status;
+      if (status === 401) {
+        clearGoogleAccessToken();
+        setGoogleNeedsAuth(true);
+      }
+      addToast(
+        'error',
+        'Gagal Membuat Spreadsheet',
+        err instanceof Error ? err.message : 'Pastikan akses Google Sheets telah disetujui.'
+      );
+      return null;
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const refreshDriveFiles = async (foldersOverride?: DriveFolderStructure | null) => {
+    const token = getGoogleAccessToken();
+    const targetFolders = foldersOverride !== undefined ? foldersOverride : driveFolders;
+    if (!token || !targetFolders) return;
+
+    setIsDriveLoading(true);
+    try {
+      const [jemaatFiles, inventarisFiles, berkasFiles] = await Promise.all([
+        listDriveFolderFiles(token, targetFolders.fotoJemaatFolderId, 'jemaat'),
+        listDriveFolderFiles(token, targetFolders.fotoInventarisFolderId, 'inventaris'),
+        listDriveFolderFiles(token, targetFolders.berkasFolderId, 'berkas'),
+      ]);
+      setDriveFiles({
+        jemaat: jemaatFiles,
+        inventaris: inventarisFiles,
+        berkas: berkasFiles,
+      });
+    } catch (err: unknown) {
+      const status = (err as { status?: number })?.status;
+      if (status === 401) {
+        clearGoogleAccessToken();
+        setGoogleNeedsAuth(true);
+      } else if (status === 403) {
+        addToast(
+          'warning',
+          'Izin Google Drive Diperlukan',
+          'Klik "Sign in with Google" kembali dan pastikan kotak izin Google Drive dicentang.'
+        );
+      }
+    } finally {
+      setIsDriveLoading(false);
+    }
+  };
+
+  const initializeChurchDriveFolders = async (): Promise<DriveFolderStructure | null> => {
+    const token = getGoogleAccessToken();
+    if (!token) {
+      setGoogleNeedsAuth(true);
+      addToast('warning', 'Perlu Masuk dengan Google', 'Klik "Sign in with Google" terlebih dahulu untuk membuat folder di Google Drive.');
+      return null;
+    }
+    setIsDriveLoading(true);
+    try {
+      const structure = await ensureChurchDriveFolders(token, driveFolders);
+      setDriveFolders(structure);
+      try {
+        localStorage.setItem(GDRIVE_FOLDERS_KEY, JSON.stringify(structure));
+      } catch {}
+      await refreshDriveFiles(structure);
+      addToast(
+        'success',
+        'Folder Google Drive Siap!',
+        `Folder "${structure.rootFolderName}" beserta 3 subfolder (Foto Anggota Jemaat, Foto Inventaris Gereja, Berkas & Arsip Gereja) aktif di Google Drive.`
+      );
+      addAuditLog('SINKRON_SHEETS', `Menyiapkan struktur folder Google Drive: ${structure.rootFolderName}`);
+      return structure;
+    } catch (err: unknown) {
+      const status = (err as { status?: number })?.status;
+      if (status === 401) {
+        clearGoogleAccessToken();
+        setGoogleNeedsAuth(true);
+      }
+      addToast(
+        'error',
+        'Gagal Menyiapkan Folder Drive',
+        err instanceof Error
+          ? err.message
+          : 'Pastikan Anda telah menyetujui akses Google Drive saat Sign in with Google.'
+      );
+      return null;
+    } finally {
+      setIsDriveLoading(false);
+    }
+  };
+
+  const uploadSingleFileToDrive = async (
+    category: 'jemaat' | 'inventaris' | 'berkas',
+    fileName: string,
+    content: Blob | File | string,
+    description?: string
+  ): Promise<DriveFileEntry | null> => {
+    const token = getGoogleAccessToken();
+    if (!token) {
+      setGoogleNeedsAuth(true);
+      addToast('warning', 'Sesi Google Diperlukan', 'Silakan klik "Sign in with Google" untuk mengunggah ke Google Drive.');
+      return null;
+    }
+    setIsDriveLoading(true);
+    try {
+      const folders = driveFolders || (await ensureChurchDriveFolders(token, null));
+      if (!driveFolders) {
+        setDriveFolders(folders);
+        try {
+          localStorage.setItem(GDRIVE_FOLDERS_KEY, JSON.stringify(folders));
+        } catch {}
+      }
+
+      const folderId =
+        category === 'jemaat'
+          ? folders.fotoJemaatFolderId
+          : category === 'inventaris'
+          ? folders.fotoInventarisFolderId
+          : folders.berkasFolderId;
+
+      const uploaded = await uploadFileToDriveFolder(token, {
+        folderId,
+        fileName,
+        content,
+        description,
+        category,
+      });
+
+      await refreshDriveFiles(folders);
+      addToast('success', 'Tersimpan di Google Drive', `File "${uploaded.name}" berhasil disimpan di Google Drive.`);
+      return uploaded;
+    } catch (err: unknown) {
+      const status = (err as { status?: number })?.status;
+      if (status === 401) {
+        clearGoogleAccessToken();
+        setGoogleNeedsAuth(true);
+      }
+      addToast(
+        'error',
+        'Gagal Unggah ke Google Drive',
+        err instanceof Error ? err.message : 'Pastikan akses Google Drive telah disetujui.'
+      );
+      return null;
+    } finally {
+      setIsDriveLoading(false);
+    }
+  };
+
+  const backupJsonArchiveToDrive = async (): Promise<DriveFileEntry | null> => {
+    const payload = JSON.stringify(
+      {
+        exportedAt: new Date().toISOString(),
+        church: 'GPI Papua Jemaat Getsemani Klasis Sorong',
+        users,
+        jemaat,
+        kunjungan,
+        inventaris,
+        mutasi,
+        diakonia,
+      },
+      null,
+      2
+    );
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+    const fileName = `Backup_Database_Getsemani_${stamp}.json`;
+    const uploaded = await uploadSingleFileToDrive(
+      'berkas',
+      fileName,
+      payload,
+      'Arsip cadangan database lengkap GPI Getsemani Sorong'
+    );
+    if (uploaded) {
+      addAuditLog('BACKUP_DB', `Mengunggah arsip cadangan JSON ke Google Drive: ${uploaded.name}`);
+    }
+    return uploaded;
+  };
+
+  const executeBatchSyncToDrive = async (): Promise<boolean> => {
+    const token = getGoogleAccessToken();
+    if (!token) {
+      setDriveSyncConfirmOpen(false);
+      setGoogleNeedsAuth(true);
+      addToast('warning', 'Sesi Google Diperlukan', 'Silakan Sign in with Google terlebih dahulu.');
+      return false;
+    }
+    setIsDriveLoading(true);
+    try {
+      const folders = await ensureChurchDriveFolders(token, driveFolders);
+      setDriveFolders(folders);
+      try {
+        localStorage.setItem(GDRIVE_FOLDERS_KEY, JSON.stringify(folders));
+      } catch {}
+
+      const [existingJemaatFiles, existingInvFiles] = await Promise.all([
+        listDriveFolderFiles(token, folders.fotoJemaatFolderId, 'jemaat'),
+        listDriveFolderFiles(token, folders.fotoInventarisFolderId, 'inventaris'),
+      ]);
+      const existingJemaatNames = new Set(existingJemaatFiles.map((f) => f.name));
+      const existingInvNames = new Set(existingInvFiles.map((f) => f.name));
+
+      let uploadedCount = 0;
+
+      // Upload Jemaat Pas Foto
+      for (const j of jemaat) {
+        if (!j.fotoUrl || !j.fotoUrl.startsWith('data:')) continue;
+        const safeName = `${j.nama.replace(/[^a-zA-Z0-9 _-]/g, '')}_${j.nik || j.id}.jpg`.trim();
+        if (existingJemaatNames.has(safeName)) continue;
+        await uploadFileToDriveFolder(token, {
+          folderId: folders.fotoJemaatFolderId,
+          fileName: safeName,
+          content: j.fotoUrl,
+          description: `Pas Foto Jemaat: ${j.nama} (NIK: ${j.nik || '-'}, Sektor ${j.sektor})`,
+          category: 'jemaat',
+        });
+        uploadedCount++;
+      }
+
+      // Upload Inventaris Photos
+      for (const inv of inventaris) {
+        if (!inv.fotoBase64 || !inv.fotoBase64.startsWith('data:')) continue;
+        const safeName = `${inv.kodeBarang || inv.id}_${inv.namaBarang.replace(/[^a-zA-Z0-9 _-]/g, '')}.jpg`.trim();
+        if (existingInvNames.has(safeName)) continue;
+        await uploadFileToDriveFolder(token, {
+          folderId: folders.fotoInventarisFolderId,
+          fileName: safeName,
+          content: inv.fotoBase64,
+          description: `Foto Inventaris: ${inv.namaBarang} (${inv.kodeBarang}, Lokasi: ${inv.lokasi})`,
+          category: 'inventaris',
+        });
+        uploadedCount++;
+      }
+
+      // Also save fresh JSON archive
+      const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+      await uploadFileToDriveFolder(token, {
+        folderId: folders.berkasFolderId,
+        fileName: `Backup_Database_Getsemani_${stamp}.json`,
+        content: JSON.stringify({ exportedAt: new Date().toISOString(), users, jemaat, kunjungan, inventaris, mutasi, diakonia }, null, 2),
+        description: 'Snapshot cadangan database GPI Getsemani Sorong',
+        category: 'berkas',
+      });
+      uploadedCount++;
+
+      await refreshDriveFiles(folders);
+      setDriveSyncConfirmOpen(false);
+      addToast(
+        'success',
+        'Google Drive Tersinkron!',
+        `Berhasil mengunggah ${uploadedCount} berkas baru (foto & cadangan database JSON) ke folder Google Drive.`
+      );
+      addAuditLog('BACKUP_DB', `Menyinkronkan ${uploadedCount} foto & arsip ke folder Google Drive`);
+      return true;
+    } catch (err: unknown) {
+      const status = (err as { status?: number })?.status;
+      if (status === 401) {
+        clearGoogleAccessToken();
+        setGoogleNeedsAuth(true);
+      }
+      addToast(
+        'error',
+        'Gagal Menyinkronkan ke Google Drive',
+        err instanceof Error ? err.message : 'Terjadi kesalahan saat mengunggah ke Google Drive.'
+      );
+      return false;
+    } finally {
+      setIsDriveLoading(false);
+    }
+  };
+
+  const executeDeleteDriveFile = async (): Promise<boolean> => {
+    if (!driveDeleteTarget) return false;
+    const token = getGoogleAccessToken();
+    if (!token) {
+      setDriveDeleteTarget(null);
+      setGoogleNeedsAuth(true);
+      addToast('warning', 'Sesi Google Diperlukan', 'Silakan Sign in with Google terlebih dahulu.');
+      return false;
+    }
+    setIsDriveLoading(true);
+    try {
+      await deleteDriveFileById(token, driveDeleteTarget.id);
+      const deletedName = driveDeleteTarget.name;
+      setDriveDeleteTarget(null);
+      await refreshDriveFiles();
+      addToast('info', 'File Dihapus dari Drive', `File "${deletedName}" telah dihapus dari Google Drive.`);
+      addAuditLog('BACKUP_DB', `Menghapus file "${deletedName}" dari folder Google Drive`);
+      return true;
+    } catch (err: unknown) {
+      const status = (err as { status?: number })?.status;
+      if (status === 401) {
+        clearGoogleAccessToken();
+        setGoogleNeedsAuth(true);
+      }
+      addToast(
+        'error',
+        'Gagal Menghapus File',
+        err instanceof Error ? err.message : 'Gagal menghapus file di Google Drive.'
+      );
+      return false;
+    } finally {
+      setIsDriveLoading(false);
+    }
+  };
+
+  const clearDriveFoldersConfig = () => {
+    setDriveFolders(null);
+    setDriveFiles({ jemaat: [], inventaris: [], berkas: [] });
+    try {
+      localStorage.removeItem(GDRIVE_FOLDERS_KEY);
+    } catch {}
+    addToast('info', 'Koneksi Folder Direset', 'Referensi folder lokal dilepas (folder di Google Drive tetap aman).');
+  };
+
+  const scanLegacyGoogleDriveItems = async () => {
+    const token = getGoogleAccessToken();
+    if (!token) {
+      setGoogleNeedsAuth(true);
+      addToast('warning', 'Perlu Masuk dengan Google', 'Klik "Sign in with Google" terlebih dahulu.');
+      return null;
+    }
+    setIsDriveLoading(true);
+    try {
+      const folders = await ensureChurchDriveFolders(token, driveFolders);
+      setDriveFolders(folders);
+      try {
+        localStorage.setItem(GDRIVE_FOLDERS_KEY, JSON.stringify(folders));
+      } catch {}
+
+      const discovered = await discoverLegacyDriveItems(token, folders, connectedSpreadsheetId);
+      return {
+        folders,
+        spreadsheets: discovered.spreadsheets,
+        files: discovered.files,
+        legacyFoldersCount: discovered.legacyFoldersCount,
+      };
+    } catch (err: unknown) {
+      const status = (err as { status?: number })?.status;
+      if (status === 401 || status === 403) {
+        if (status === 401) clearGoogleAccessToken();
+        setGoogleNeedsAuth(true);
+      }
+      addToast(
+        'error',
+        'Gagal Memindai Google Drive',
+        err instanceof Error
+          ? err.message
+          : 'Pastikan Anda telah memberikan izin penuh Google Drive dengan klik Sign in with Google.'
+      );
+      return null;
+    } finally {
+      setIsDriveLoading(false);
+    }
+  };
+
+  const executeAutoRepairAndMigration = async (params: {
+    primarySpreadsheetId: string | 'CREATE_NEW';
+    archiveSpreadsheetIds: string[];
+    selectedFiles: DriveCandidateItem[];
+    uploadLocalPhotos: boolean;
+  }) => {
+    const token = getGoogleAccessToken();
+    if (!token) {
+      setGoogleNeedsAuth(true);
+      addToast('warning', 'Sesi Google Diperlukan', 'Silakan Sign in with Google terlebih dahulu.');
+      return null;
+    }
+
+    setIsLoading(true);
+    setIsDriveLoading(true);
+    try {
+      const folders = await ensureChurchDriveFolders(token, driveFolders);
+      setDriveFolders(folders);
+      try {
+        localStorage.setItem(GDRIVE_FOLDERS_KEY, JSON.stringify(folders));
+      } catch {}
+
+      let targetPrimaryId = params.primarySpreadsheetId;
+      let movedSheetsCount = 0;
+
+      if (!targetPrimaryId || targetPrimaryId === 'CREATE_NEW') {
+        const created = await createChurchSpreadsheet(token, 'Database Jemaat GPI Getsemani Sorong');
+        targetPrimaryId = created.spreadsheetId;
+      }
+
+      // Move primary spreadsheet into Root Church Folder
+      try {
+        await moveDriveFileToFolder(token, targetPrimaryId, folders.rootFolderId);
+        movedSheetsCount++;
+      } catch {
+        // Ignore if user does not own parent move rights on shared spreadsheet
+      }
+
+      // Merge any old spreadsheet data + repair all 7 tabs + format headers
+      const currentDb = { users, jemaat, kunjungan, inventaris, mutasi, diakonia, auditLogs, lastSync, isOnline };
+      const repairRes = await repairAndMergeSpreadsheetDirect(
+        token,
+        targetPrimaryId,
+        currentDb,
+        params.archiveSpreadsheetIds
+      );
+
+      // Update React database state cleanly from merged/repaired result
+      setUsers(repairRes.mergedDb.users);
+      setJemaat(repairRes.mergedDb.jemaat);
+      setKunjungan(repairRes.mergedDb.kunjungan);
+      setInventaris(repairRes.mergedDb.inventaris);
+      setMutasi(repairRes.mergedDb.mutasi);
+      setDiakonia(repairRes.mergedDb.diakonia || []);
+      if (repairRes.mergedDb.auditLogs) {
+        setAuditLogs(repairRes.mergedDb.auditLogs);
+        try {
+          localStorage.setItem(AUDIT_STORAGE_KEY, JSON.stringify(repairRes.mergedDb.auditLogs));
+        } catch {}
+      }
+      setLastSync(repairRes.mergedDb.lastSync);
+      setIsOnline(true);
+      updatePendingSyncCount('reset');
+      setConnectedSpreadsheet(targetPrimaryId, repairRes.title);
+
+      // Refresh sheet diagnostics immediately
+      try {
+        const healthCheck = await checkSpreadsheetHealthDirect(token, targetPrimaryId);
+        setSheetHealth(healthCheck.health);
+      } catch {}
+
+      // Move older legacy Spreadsheets to "Berkas & Arsip Gereja"
+      for (const oldSheetId of params.archiveSpreadsheetIds) {
+        if (oldSheetId === targetPrimaryId) continue;
+        try {
+          await moveDriveFileToFolder(token, oldSheetId, folders.berkasFolderId);
+          movedSheetsCount++;
+        } catch {
+          // Continue moving remaining files safely
+        }
+      }
+
+      // Move selected old Drive files/photos into organized subfolders
+      let movedFilesCount = 0;
+      for (const item of params.selectedFiles) {
+        const destFolderId =
+          item.suggestedTarget === 'jemaat'
+            ? folders.fotoJemaatFolderId
+            : item.suggestedTarget === 'inventaris'
+            ? folders.fotoInventarisFolderId
+            : folders.berkasFolderId;
+        try {
+          await moveDriveFileToFolder(token, item.id, destFolderId, item.parents);
+          movedFilesCount++;
+        } catch {
+          // Continue moving remaining items safely
+        }
+      }
+
+      // Optionally archive local Pas Foto Jemaat, Foto Inventaris, & JSON snapshot
+      let uploadedPhotosCount = 0;
+      if (params.uploadLocalPhotos) {
+        const [existingJemaatFiles, existingInvFiles] = await Promise.all([
+          listDriveFolderFiles(token, folders.fotoJemaatFolderId, 'jemaat'),
+          listDriveFolderFiles(token, folders.fotoInventarisFolderId, 'inventaris'),
+        ]);
+        const existingJemaatNames = new Set(existingJemaatFiles.map((f) => f.name));
+        const existingInvNames = new Set(existingInvFiles.map((f) => f.name));
+
+        for (const j of repairRes.mergedDb.jemaat) {
+          if (!j.fotoUrl || !j.fotoUrl.startsWith('data:')) continue;
+          const safeName = `${j.nama.replace(/[^a-zA-Z0-9 _-]/g, '')}_${j.nik || j.id}.jpg`.trim();
+          if (existingJemaatNames.has(safeName)) continue;
+          await uploadFileToDriveFolder(token, {
+            folderId: folders.fotoJemaatFolderId,
+            fileName: safeName,
+            content: j.fotoUrl,
+            description: `Pas Foto Jemaat: ${j.nama} (NIK: ${j.nik || '-'})`,
+            category: 'jemaat',
+          });
+          uploadedPhotosCount++;
+        }
+
+        for (const inv of repairRes.mergedDb.inventaris) {
+          if (!inv.fotoBase64 || !inv.fotoBase64.startsWith('data:')) continue;
+          const safeName = `${inv.kodeBarang || inv.id}_${inv.namaBarang.replace(/[^a-zA-Z0-9 _-]/g, '')}.jpg`.trim();
+          if (existingInvNames.has(safeName)) continue;
+          await uploadFileToDriveFolder(token, {
+            folderId: folders.fotoInventarisFolderId,
+            fileName: safeName,
+            content: inv.fotoBase64,
+            description: `Foto Inventaris: ${inv.namaBarang} (${inv.kodeBarang})`,
+            category: 'inventaris',
+          });
+          uploadedPhotosCount++;
+        }
+
+        const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+        await uploadFileToDriveFolder(token, {
+          folderId: folders.berkasFolderId,
+          fileName: `Backup_Database_Getsemani_${stamp}.json`,
+          content: JSON.stringify(repairRes.mergedDb, null, 2),
+          description: 'Backup otomatis pasca perbaikan & migrasi Drive + Sheets',
+          category: 'berkas',
+        });
+      }
+
+      await refreshDriveFiles(folders);
+
+      addAuditLog(
+        'SINKRON_SHEETS',
+        `Perbaikan & migrasi otomatis Drive/Sheets: ${movedSheetsCount} sheet, ${movedFilesCount} file dipindah, ${uploadedPhotosCount} foto diarsipkan`
+      );
+      addToast(
+        'success',
+        'Perbaikan & Migrasi Selesai!',
+        `Spreadsheet "${repairRes.title}" (7 tab) & Folder Google Drive telah ditata rapi otomatis.`
+      );
+
+      return {
+        primarySpreadsheetId: targetPrimaryId,
+        primarySpreadsheetTitle: repairRes.title,
+        primarySpreadsheetUrl: getSpreadsheetUrl(targetPrimaryId),
+        rootFolderUrl: folders.rootFolderUrl,
+        movedSheetsCount,
+        movedFilesCount,
+        uploadedPhotosCount,
+        createdTabsCount: repairRes.createdTabs.length,
+        rescuedRowsCount: repairRes.rescuedRemoteRows,
+      };
+    } catch (err: unknown) {
+      const status = (err as { status?: number })?.status;
+      if (status === 401 || status === 403) {
+        if (status === 401) clearGoogleAccessToken();
+        setGoogleNeedsAuth(true);
+      }
+      addToast(
+        'error',
+        'Gagal Memperbaiki & Memindahkan',
+        err instanceof Error ? err.message : 'Pastikan akses Google Drive & Sheets telah disetujui.'
+      );
+      return null;
+    } finally {
+      setIsLoading(false);
+      setIsDriveLoading(false);
+    }
   };
 
   const syncData = async () => {
     setIsLoading(true);
     try {
-      const currentDb = { users, jemaat, kunjungan, inventaris, mutasi, lastSync, isOnline };
+      const currentDb = { users, jemaat, kunjungan, inventaris, mutasi, diakonia, auditLogs, lastSync, isOnline };
+      const token = getGoogleAccessToken();
+
+      if (connectedSpreadsheetId && token) {
+        try {
+          const directRes = await pullFromGoogleSheetsDirect(token, connectedSpreadsheetId, currentDb);
+          setConnectedSpreadsheetTitle(directRes.title);
+          localStorage.setItem(GSHEET_TITLE_KEY, directRes.title);
+          setUsers(directRes.updatedDb.users);
+          setJemaat(directRes.updatedDb.jemaat);
+          setKunjungan(directRes.updatedDb.kunjungan);
+          setInventaris(directRes.updatedDb.inventaris);
+          setMutasi(directRes.updatedDb.mutasi);
+          setDiakonia(directRes.updatedDb.diakonia || []);
+          if (directRes.updatedDb.auditLogs) {
+            setAuditLogs(directRes.updatedDb.auditLogs);
+            try {
+              localStorage.setItem(AUDIT_STORAGE_KEY, JSON.stringify(directRes.updatedDb.auditLogs));
+            } catch {}
+          }
+          setLastSync(directRes.updatedDb.lastSync);
+          setIsOnline(true);
+          addToast(directRes.success ? 'success' : 'warning', 'Sinkronisasi Google Sheets', directRes.message);
+          return;
+        } catch (err: unknown) {
+          const status = (err as { status?: number })?.status;
+          if (status === 401) {
+            clearGoogleAccessToken();
+            setGoogleNeedsAuth(true);
+            addToast('warning', 'Sesi Google Berakhir', 'Silakan klik "Sign in with Google" kembali untuk membaca Google Sheets.');
+            return;
+          }
+          addToast(
+            'error',
+            'Gagal Membaca Google Sheets',
+            err instanceof Error ? err.message : 'Periksa ID/Link Spreadsheet dan hak akses.'
+          );
+          return;
+        }
+      } else if (connectedSpreadsheetId && !token) {
+        setGoogleNeedsAuth(true);
+        addToast('info', 'Login Google Diperlukan', 'Buka menu User & Google Sheets dan klik "Sign in with Google" untuk menyinkronkan Spreadsheet Anda.');
+        openGoogleSheetsSettings();
+        return;
+      }
+
+      // Fallback: Legacy Apps Script URL sync
       const res = await syncWithGoogleSheets(currentDb);
       if (res.updatedDb) {
         setUsers(res.updatedDb.users);
@@ -301,6 +1303,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         setKunjungan(res.updatedDb.kunjungan);
         setInventaris(res.updatedDb.inventaris);
         setMutasi(res.updatedDb.mutasi);
+        setDiakonia(res.updatedDb.diakonia || []);
+        if (res.updatedDb.auditLogs) {
+          setAuditLogs(res.updatedDb.auditLogs);
+          try {
+            localStorage.setItem(AUDIT_STORAGE_KEY, JSON.stringify(res.updatedDb.auditLogs));
+          } catch {}
+        }
         setLastSync(res.updatedDb.lastSync);
         setIsOnline(res.updatedDb.isOnline);
       }
@@ -312,9 +1321,65 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
 
+  // Quiet background auto-sync every 5 minutes (read-only refresh; never silently mutates Workspace Sheets without confirmation)
+  useEffect(() => {
+    if (!currentUser || !autoSyncEnabled) return;
+    const timer = setInterval(async () => {
+      const currentDb = { users, jemaat, kunjungan, inventaris, mutasi, diakonia, auditLogs, lastSync, isOnline };
+      const token = getGoogleAccessToken();
+      if (connectedSpreadsheetId && token) {
+        // Quietly pull read-only updates if no pending local edits
+        if (pendingSyncCount === 0) {
+          const directRes = await pullFromGoogleSheetsDirect(token, connectedSpreadsheetId, currentDb).catch(() => null);
+          if (directRes?.updatedDb) {
+            setLastSync(directRes.updatedDb.lastSync);
+            setIsOnline(true);
+          }
+        }
+        return;
+      }
+      if (!connectedSpreadsheetId) {
+        if (pendingSyncCount > 0) {
+          const pushRes = await pushLocalDataToGoogleSheets(currentDb);
+          if (pushRes.errors.length === 0) {
+            updatePendingSyncCount('reset');
+          }
+        }
+        const res = await syncWithGoogleSheets(currentDb);
+        if (res.updatedDb && res.success) {
+          setLastSync(res.updatedDb.lastSync);
+          setIsOnline(res.updatedDb.isOnline);
+        }
+      }
+    }, 5 * 60 * 1000);
+    return () => clearInterval(timer);
+  }, [currentUser, autoSyncEnabled, pendingSyncCount, connectedSpreadsheetId, users, jemaat, kunjungan, inventaris, mutasi, diakonia]);
+
   const refreshSheetHealth = async (): Promise<SheetHealthStatus[]> => {
     setIsLoading(true);
     try {
+      const token = getGoogleAccessToken();
+      if (connectedSpreadsheetId && token) {
+        try {
+          const directHealth = await checkSpreadsheetHealthDirect(token, connectedSpreadsheetId);
+          setConnectedSpreadsheetTitle(directHealth.title);
+          localStorage.setItem(GSHEET_TITLE_KEY, directHealth.title);
+          setSheetHealth(directHealth.health);
+          return directHealth.health;
+        } catch (err: unknown) {
+          const status = (err as { status?: number })?.status;
+          if (status === 401) {
+            clearGoogleAccessToken();
+            setGoogleNeedsAuth(true);
+          }
+          addToast(
+            'error',
+            'Gagal Memeriksa Google Sheet',
+            err instanceof Error ? err.message : 'Pastikan Spreadsheet ID valid dan Anda telah masuk dengan akun Google.'
+          );
+          return [];
+        }
+      }
       const health = await checkAllSheetsHealth();
       setSheetHealth(health);
       return health;
@@ -323,22 +1388,41 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
 
+  // Opens mandatory confirmation dialog when using Direct Google Sheets API before mutating user's spreadsheet
   const pushToGoogleSheets = async (): Promise<boolean> => {
+    const token = getGoogleAccessToken();
+    if (connectedSpreadsheetId) {
+      if (!token) {
+        setGoogleNeedsAuth(true);
+        addToast('info', 'Login Google Diperlukan', 'Silakan klik "Sign in with Google" terlebih dahulu.');
+        openGoogleSheetsSettings();
+        return false;
+      }
+      setConfirmPushModalOpen(true);
+      return false;
+    }
+
+    // Fallback: Apps Script push
     setIsLoading(true);
     try {
-      const currentDb = { users, jemaat, kunjungan, inventaris, mutasi, lastSync, isOnline };
+      const currentDb = { users, jemaat, kunjungan, inventaris, mutasi, diakonia, auditLogs, lastSync, isOnline };
       const res = await pushLocalDataToGoogleSheets(currentDb);
       const totalPushed = Object.values(res.pushedCounts).reduce((a, b) => a + b, 0);
       await refreshSheetHealth();
 
       if (res.errors.length === 0) {
+        updatePendingSyncCount('reset');
+        const now = new Date().toISOString();
+        setLastSync(now);
+        saveLocalDatabase({ lastSync: now });
         addToast(
           'success',
           'Kirim Data Berhasil',
           totalPushed > 0
-            ? `Berhasil mengunggah ${totalPushed} data (User: ${res.pushedCounts.Users}, Jemaat: ${res.pushedCounts.Jemaat}) ke Google Sheets.`
-            : 'Semua data lokal sudah ada di Google Sheets.'
+            ? `Berhasil mengunggah ${totalPushed} data baru (Jemaat: ${res.pushedCounts.Jemaat}, Diakonia: ${res.pushedCounts.Diakonia_Penyaluran}, Log: ${res.pushedCounts.Audit_Logs}) ke Google Sheets.`
+            : 'Semua data lokal sudah sinkron dengan Google Sheets.'
         );
+        addAuditLog('SINKRON_SHEETS', `Menyinkronkan & mengunggah ${totalPushed} data ke Google Sheets`);
         return true;
       } else {
         addToast(
@@ -348,6 +1432,57 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         );
         return false;
       }
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Executes Direct Google Sheets API batch update ONLY after explicit confirmation modal approval
+  const executeDirectPushToGoogleSheets = async (): Promise<boolean> => {
+    const token = getGoogleAccessToken();
+    if (!token || !connectedSpreadsheetId) {
+      setConfirmPushModalOpen(false);
+      setGoogleNeedsAuth(true);
+      addToast('warning', 'Sesi Google Diperlukan', 'Silakan Sign in with Google terlebih dahulu.');
+      return false;
+    }
+
+    setIsLoading(true);
+    try {
+      const currentDb = { users, jemaat, kunjungan, inventaris, mutasi, diakonia, auditLogs, lastSync, isOnline };
+      const res = await pushToGoogleSheetsDirect(token, connectedSpreadsheetId, currentDb);
+      setConfirmPushModalOpen(false);
+      updatePendingSyncCount('reset');
+      const now = new Date().toISOString();
+      setLastSync(now);
+      setConnectedSpreadsheetTitle(res.title);
+      localStorage.setItem(GSHEET_TITLE_KEY, res.title);
+      saveLocalDatabase({ lastSync: now });
+      await refreshSheetHealth();
+
+      const totalRows = Object.values(res.pushedCounts).reduce((a, b) => a + b, 0);
+      addToast(
+        'success',
+        'Google Sheets Tersinkron!',
+        `Berhasil memperbarui 7 tab di "${res.title}" (${totalRows} total baris data).`
+      );
+      addAuditLog(
+        'SINKRON_SHEETS',
+        `Mengirim & menyinkronkan ${totalRows} data ke Google Spreadsheet "${res.title}"`
+      );
+      return true;
+    } catch (err: unknown) {
+      const status = (err as { status?: number })?.status;
+      if (status === 401) {
+        clearGoogleAccessToken();
+        setGoogleNeedsAuth(true);
+      }
+      addToast(
+        'error',
+        'Gagal Memperbarui Google Sheets',
+        err instanceof Error ? err.message : 'Terjadi kesalahan saat menulis ke Google Sheets.'
+      );
+      return false;
     } finally {
       setIsLoading(false);
     }
@@ -367,7 +1502,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setKunjungan(db.kunjungan);
       setInventaris(db.inventaris);
       setMutasi(db.mutasi);
+      setDiakonia(db.diakonia || []);
       setLastSync(db.lastSync);
+      updatePendingSyncCount('reset');
       addToast('success', 'Reset Berhasil', res.message);
       setIsLoading(false);
       return true;
@@ -389,12 +1526,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const newKunjungan = imported.kunjungan || db.kunjungan;
     const newInventaris = imported.inventaris || db.inventaris;
     const newMutasi = imported.mutasi || db.mutasi;
+    const newDiakonia = imported.diakonia || db.diakonia || [];
 
     setUsers(newUsers);
     setJemaat(newJemaat);
     setKunjungan(newKunjungan);
     setInventaris(newInventaris);
     setMutasi(newMutasi);
+    setDiakonia(newDiakonia);
 
     saveLocalDatabase({
       users: newUsers,
@@ -402,8 +1541,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       kunjungan: newKunjungan,
       inventaris: newInventaris,
       mutasi: newMutasi,
+      diakonia: newDiakonia,
       lastSync: new Date().toISOString(),
     });
+    updatePendingSyncCount(1);
 
     addToast(
       'success',
@@ -507,6 +1648,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (remoteRes.success) {
       addToast('success', 'Data Disimpan & Tersinkron', `Anggota ${newRecord.nama} berhasil disimpan ke sheet Jemaat.`);
     } else {
+      updatePendingSyncCount(1);
       addToast('warning', 'Disimpan Lokal (Periksa Sheet Jemaat)', `${newRecord.nama} tersimpan di aplikasi, namun Google Sheet merespon: ${remoteRes.message}`);
     }
     addAuditLog('TAMBAH_JEMAAT', `Menambahkan data jemaat baru: ${newRecord.nama} (Sektor ${newRecord.sektor}, NIK: ${newRecord.nik})`);
@@ -528,6 +1670,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (remoteRes.success) {
       addToast('success', 'Data Diperbarui', 'Perubahan biodata jemaat berhasil disimpan ke Google Sheets.');
     } else {
+      updatePendingSyncCount(1);
       addToast('success', 'Data Diperbarui Lokal', 'Perubahan biodata disimpan di aplikasi.');
     }
     addAuditLog('EDIT_JEMAAT', `Memperbarui data jemaat: ${updatedTarget?.nama || id} (NIK: ${updatedTarget?.nik})`);
@@ -547,6 +1690,67 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     addToast('info', 'Data Dihapus', `Data jemaat ${target?.nama || ''} telah dihapus.`);
     addAuditLog('HAPUS_JEMAAT', `Menghapus data jemaat: ${target?.nama || id} (NIK: ${target?.nik})`);
     return true;
+  };
+
+  const importJemaatBulk = async (
+    records: Omit<Jemaat, 'id'>[]
+  ): Promise<{ added: number; skipped: number }> => {
+    if (!canEditJemaat) {
+      addToast('error', 'Akses Terbatas', 'Role Anda tidak memiliki izin mengimpor data jemaat.');
+      return { added: 0, skipped: records.length };
+    }
+
+    const existingNiks = new Set(jemaat.map((j) => j.nik.trim()));
+    const nowIso = new Date().toISOString();
+    const baseTime = Date.now();
+    const toAdd: Jemaat[] = [];
+    let skipped = 0;
+
+    records.forEach((rec, idx) => {
+      const cleanNik = (rec.nik || '').trim();
+      if (!cleanNik || existingNiks.has(cleanNik)) {
+        skipped++;
+        return;
+      }
+      existingNiks.add(cleanNik);
+      toAdd.push({
+        ...rec,
+        id: `jem-imp-${baseTime}-${idx}`,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+    });
+
+    if (toAdd.length === 0) {
+      addToast('warning', 'Tidak Ada Data Baru', `Semua ${skipped} baris dilewati karena NIK kosong atau sudah terdaftar.`);
+      return { added: 0, skipped };
+    }
+
+    const updated = [...toAdd, ...jemaat];
+    setJemaat(updated);
+    saveLocalDatabase({ jemaat: updated });
+
+    addToast(
+      'success',
+      'Impor Massal Berhasil',
+      `${toAdd.length} data jemaat baru ditambahkan${skipped > 0 ? ` (${skipped} duplikat dilewati)` : ''}.`
+    );
+    addAuditLog(
+      'IMPOR_JEMAAT',
+      `Mengimpor ${toAdd.length} data jemaat secara massal dari file Excel/CSV (${skipped} dilewati)`
+    );
+
+    // Sync imported rows quietly in background
+    let failedPush = 0;
+    for (const row of toAdd.slice(0, 50)) {
+      const res = await postActionToAppsScript('ADD', 'Jemaat', row).catch(() => ({ success: false }));
+      if (!res.success) failedPush++;
+    }
+    if (failedPush > 0 || toAdd.length > 50) {
+      updatePendingSyncCount(Math.max(failedPush, toAdd.length > 50 ? toAdd.length - 50 : 0));
+    }
+
+    return { added: toAdd.length, skipped };
   };
 
   // KUNJUNGAN CRUD
@@ -707,6 +1911,49 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return true;
   };
 
+  // DIAKONIA PENYALURAN CRUD
+  const addDiakoniaPenyaluran = async (data: Omit<DiakoniaPenyaluran, 'id'>): Promise<boolean> => {
+    const newId = `diak-${Date.now()}`;
+    const newRecord: DiakoniaPenyaluran = {
+      ...data,
+      id: newId,
+      createdAt: new Date().toISOString(),
+    };
+    const updated = [newRecord, ...diakonia];
+    setDiakonia(updated);
+    saveLocalDatabase({ diakonia: updated });
+
+    const remoteRes = await postActionToAppsScript('ADD', 'Diakonia_Penyaluran', newRecord);
+    if (!remoteRes.success) {
+      updatePendingSyncCount(1);
+    }
+
+    addToast(
+      'success',
+      'Santunan Diakonia Dicatat',
+      `Penyaluran ${newRecord.kategoriBantuan} untuk ${newRecord.namaPenerima} berhasil dicatat.`
+    );
+    addAuditLog(
+      'CATAT_DIAKONIA',
+      `Mencatat penyaluran ${newRecord.kategoriBantuan} (${newRecord.nilaiAtauPaket}) kepada ${newRecord.namaPenerima} (Sektor ${newRecord.sektor} - ${newRecord.unit})`
+    );
+    return true;
+  };
+
+  const deleteDiakoniaPenyaluran = async (id: string): Promise<boolean> => {
+    if (!canDelete) {
+      addToast('error', 'Akses Ditolak', 'Hanya Super Admin yang berhak menghapus riwayat penyaluran diakonia.');
+      return false;
+    }
+    const target = diakonia.find((d) => d.id === id);
+    const updated = diakonia.filter((d) => d.id !== id);
+    setDiakonia(updated);
+    saveLocalDatabase({ diakonia: updated });
+    postActionToAppsScript('DELETE', 'Diakonia_Penyaluran', { id, ID_Penyaluran: id });
+    addToast('info', 'Riwayat Diakonia Dihapus', `Catatan bantuan untuk ${target?.namaPenerima || ''} telah dihapus.`);
+    return true;
+  };
+
   return (
     <AppContext.Provider
       value={{
@@ -721,28 +1968,72 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         kunjungan,
         inventaris,
         mutasi,
+        diakonia,
         auditLogs,
         addAuditLog,
         lastSync,
         isOnline,
         isLoading,
+        pendingSyncCount,
+        autoSyncEnabled,
+        setAutoSyncEnabled,
         toasts,
         addToast,
         removeToast,
         login,
         logout,
+        idleTimeoutMinutes,
+        setIdleTimeoutMinutes,
+        idleWarningSeconds,
+        resetIdleTimer,
+        isUsingDefaultPassword,
+        usersWithDefaultPasswords,
         syncData,
         resetAllData,
         sheetHealth,
         refreshSheetHealth,
         pushToGoogleSheets,
+        confirmPushModalOpen,
+        setConfirmPushModalOpen,
+        executeDirectPushToGoogleSheets,
         restoreDatabase,
+        googleUser,
+        googleNeedsAuth,
+        connectedSpreadsheetId,
+        connectedSpreadsheetTitle,
+        setConnectedSpreadsheet,
+        clearConnectedSpreadsheet,
+        signInGoogleSheets: signInGoogleSheetsHandler,
+        signOutGoogleAccount,
+        createNewChurchSpreadsheet,
+        usersSyncTab,
+        setUsersSyncTab,
+        openGoogleSheetsSettings,
+        driveFolders,
+        driveFiles,
+        isDriveLoading,
+        driveSyncConfirmOpen,
+        setDriveSyncConfirmOpen,
+        driveDeleteTarget,
+        setDriveDeleteTarget,
+        initializeChurchDriveFolders,
+        refreshDriveFiles,
+        uploadSingleFileToDrive,
+        executeBatchSyncToDrive,
+        executeDeleteDriveFile,
+        backupJsonArchiveToDrive,
+        clearDriveFoldersConfig,
+        autoRepairModalOpen,
+        setAutoRepairModalOpen,
+        scanLegacyGoogleDriveItems,
+        executeAutoRepairAndMigration,
         addUser,
         updateUser,
         deleteUser,
         addJemaat,
         updateJemaat,
         deleteJemaat,
+        importJemaatBulk,
         addKunjungan,
         updateKunjungan,
         deleteKunjungan,
@@ -751,6 +2042,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         deleteInventaris,
         addMutasi,
         deleteMutasi,
+        addDiakoniaPenyaluran,
+        deleteDiakoniaPenyaluran,
         canDelete,
         canReset,
         canManageUsers,

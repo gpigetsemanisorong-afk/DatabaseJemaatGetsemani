@@ -31,6 +31,9 @@ export const SHEET_HEADERS: Record<string, string[]> = {
     'Email',
     'Alamat',
     'Keterangan',
+    'Status_Mutasi',
+    'Rencana_Mutasi_Detail',
+    'Foto_Url',
   ],
   Kunjungan_Pastoral: [
     'ID_Kunjungan',
@@ -67,19 +70,41 @@ export const SHEET_HEADERS: Record<string, string[]> = {
     'Jenis_Mutasi',
     'Keterangan',
   ],
+  Diakonia_Penyaluran: [
+    'ID_Penyaluran',
+    'Tanggal',
+    'ID_Jemaat',
+    'NIK_Penerima',
+    'Nama_Penerima',
+    'Sektor',
+    'Unit',
+    'Kategori_Bantuan',
+    'Nilai_Paket',
+    'Penanggung_Jawab',
+    'Keterangan',
+  ],
+  Audit_Logs: [
+    'ID_Log',
+    'Waktu_ISO',
+    'Username',
+    'Nama_Admin',
+    'Role',
+    'Jenis_Aksi',
+    'Keterangan',
+  ],
 };
 
 export const GOOGLE_APPS_SCRIPT_CODE = `// =========================================================================
-// GOOGLE APPS SCRIPT - DATABASE JEMAAT GETSEMANI (GPI PAPUA KLASIS SORONG)
+// GOOGLE APPS SCRIPT v2.0 - DATABASE JEMAAT GETSEMANI (GPI PAPUA KLASIS SORONG)
 // =========================================================================
-// Cara Pasang:
+// Cara Pasang / Upgrade:
 // 1. Buka Google Spreadsheet Anda -> Menu Ekstensi (Extensions) -> Apps Script
 // 2. Hapus kode lama, tempel (paste) seluruh kode ini, lalu Simpan (Ctrl+S)
 // 3. Jalankan fungsi "setupSemuaSheetDanUser" SEKALI dari editor Apps Script
-//    (Pilih fungsi "setupSemuaSheetDanUser" di toolbar atas -> klik Run / Jalankan)
-// 4. Klik "Deploy" -> "New deployment" -> Web app:
-//    - Execute as: Me
-//    - Who has access: Anyone
+//    (Otomatis menambah kolom baru: Status_Mutasi, Rencana_Mutasi_Detail, Foto_Url
+//     serta membuat tab Diakonia_Penyaluran & Audit_Logs tanpa menghapus data lama)
+// 4. Klik "Deploy" -> "Manage deployments" -> Edit (ikon pensil) ->
+//    Version: "New version" -> Deploy (atau New deployment -> Web app: Anyone)
 // =========================================================================
 
 var HEADERS_MAP = {
@@ -90,7 +115,7 @@ var HEADERS_MAP = {
     'Disabilitas', 'Disabilitas_Detail', 'Status_Sosial', 'Hubungan_Keluarga',
     'Status_Keanggotaan', 'Sektor', 'Unit', 'Tgl_Baptis', 'Tgl_Sidi', 'Tgl_Nikah',
     'Jabatan_Struktural', 'Jabatan_Pelayan', 'Wadah_Kategorial', 'Pengurus_Inti_Wadah',
-    'No_HP', 'Email', 'Alamat', 'Keterangan'
+    'No_HP', 'Email', 'Alamat', 'Keterangan', 'Status_Mutasi', 'Rencana_Mutasi_Detail', 'Foto_Url'
   ],
   Kunjungan_Pastoral: [
     'ID_Kunjungan', 'Tanggal', 'Sektor', 'Unit', 'NKK_Tujuan', 'Keluarga_Tujuan',
@@ -103,6 +128,13 @@ var HEADERS_MAP = {
   Mutasi: [
     'ID_Mutasi', 'Tanggal_Mutasi', 'NIK', 'Nama', 'NKK_Lama', 'NKK_Baru',
     'Jenis_Mutasi', 'Keterangan'
+  ],
+  Diakonia_Penyaluran: [
+    'ID_Penyaluran', 'Tanggal', 'ID_Jemaat', 'NIK_Penerima', 'Nama_Penerima',
+    'Sektor', 'Unit', 'Kategori_Bantuan', 'Nilai_Paket', 'Penanggung_Jawab', 'Keterangan'
+  ],
+  Audit_Logs: [
+    'ID_Log', 'Waktu_ISO', 'Username', 'Nama_Admin', 'Role', 'Jenis_Aksi', 'Keterangan'
   ]
 };
 
@@ -116,43 +148,46 @@ var DEFAULT_USERS = [
 function setupSemuaSheetDanUser() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   Object.keys(HEADERS_MAP).forEach(function(sheetName) {
-    var sheet = ss.getSheetByName(sheetName);
-    if (!sheet) {
-      sheet = ss.insertSheet(sheetName);
-    }
-    var expectedHeaders = HEADERS_MAP[sheetName];
-    var lastCol = sheet.getLastColumn();
-    var firstRow = lastCol > 0 ? sheet.getRange(1, 1, 1, lastCol).getValues()[0] : [];
-
-    // Jika baris 1 kosong atau tidak diawali header yang benar, perbaiki baris 1
-    if (lastCol === 0 || String(firstRow[0]) !== expectedHeaders[0]) {
-      if (sheetName === 'Users') {
-        sheet.clearContents();
-      } else if (sheet.getLastRow() > 0 && String(firstRow[0]) !== expectedHeaders[0]) {
-        sheet.insertRowBefore(1);
-      }
-      sheet.getRange(1, 1, 1, expectedHeaders.length).setValues([expectedHeaders]);
-      sheet.getRange(1, 1, 1, expectedHeaders.length).setFontWeight('bold').setBackground('#0c1f38').setFontColor('#ffffff');
-      sheet.setFrozenRows(1);
-    }
+    ensureSheetHeaders(ss, sheetName);
   });
 
-  // Isi 4 User Resmi (1 Super Admin, 2 Admin, 1 PHMJ) jika sheet Users hanya punya header
+  // Isi 4 User Resmi jika sheet Users hanya punya header
   var usersSheet = ss.getSheetByName('Users');
   if (usersSheet.getLastRow() <= 1) {
     usersSheet.getRange(2, 1, DEFAULT_USERS.length, DEFAULT_USERS[0].length).setValues(DEFAULT_USERS);
   }
-  return 'Setup 5 Sheet & 4 User GPI Getsemani berhasil!';
+  return 'Setup 7 Sheet & Upgrade Kolom Baru GPI Getsemani berhasil!';
 }
 
 function ensureSheetHeaders(ss, sheetName) {
   var sheet = ss.getSheetByName(sheetName);
   if (!sheet) sheet = ss.insertSheet(sheetName);
   var expected = HEADERS_MAP[sheetName];
-  if (expected && sheet.getLastColumn() === 0) {
+  if (!expected) return sheet;
+
+  var lastCol = sheet.getLastColumn();
+  if (lastCol === 0) {
     sheet.getRange(1, 1, 1, expected.length).setValues([expected]);
     sheet.getRange(1, 1, 1, expected.length).setFontWeight('bold').setBackground('#0c1f38').setFontColor('#ffffff');
     sheet.setFrozenRows(1);
+    return sheet;
+  }
+
+  var firstRow = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  if (String(firstRow[0]) !== expected[0]) {
+    if (sheetName === 'Users') {
+      sheet.clearContents();
+    } else if (sheet.getLastRow() > 0) {
+      sheet.insertRowBefore(1);
+    }
+    sheet.getRange(1, 1, 1, expected.length).setValues([expected]);
+    sheet.getRange(1, 1, 1, expected.length).setFontWeight('bold').setBackground('#0c1f38').setFontColor('#ffffff');
+    sheet.setFrozenRows(1);
+  } else if (lastCol < expected.length) {
+    // Tambahkan kolom-kolom baru di ujung kanan tanpa menghapus data lama
+    var missingHeaders = expected.slice(lastCol);
+    sheet.getRange(1, lastCol + 1, 1, missingHeaders.length).setValues([missingHeaders]);
+    sheet.getRange(1, lastCol + 1, 1, missingHeaders.length).setFontWeight('bold').setBackground('#0c1f38').setFontColor('#ffffff');
   }
   return sheet;
 }
@@ -216,7 +251,7 @@ function doPost(e) {
     var lastCol = sheet.getLastColumn();
     var headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
 
-    // Upload Foto Base64 ke Google Drive jika ada
+    // Upload Foto Inventaris Base64 ke Google Drive jika ada
     if (data.Foto_Base64 && String(data.Foto_Base64).indexOf('data:image') === 0) {
       try {
         var parts = data.Foto_Base64.split(',');
@@ -229,12 +264,29 @@ function doPost(e) {
       } catch (imgErr) {}
     }
 
+    // Upload Pas Foto 3x4 Jemaat ke Google Drive jika berupa DataURL (atau simpan langsung jika < 45KB)
+    if (data.Foto_Url && String(data.Foto_Url).indexOf('data:image') === 0) {
+      try {
+        var pParts = data.Foto_Url.split(',');
+        var pMime = pParts[0].match(/:(.*?);/)[1];
+        var pBytes = Utilities.base64Decode(pParts[1]);
+        var pBlob = Utilities.newBlob(pBytes, pMime, 'PasFoto_' + (data.NIK || data.Nama || 'jemaat') + '.jpg');
+        var pFile = DriveApp.createFile(pBlob);
+        pFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+        data.Foto_Url = 'https://drive.google.com/uc?export=view&id=' + pFile.getId();
+      } catch (pErr) {
+        if (String(data.Foto_Url).length > 45000) {
+          data.Foto_Url = '';
+        }
+      }
+    }
+
     if (action === 'ADD') {
       var newRow = headers.map(function(h) {
         var val = data[h];
         if (val === undefined || val === null) return '';
         // Pertahankan nol di depan untuk NIK, NKK, No_HP
-        if ((h === 'NIK' || h === 'NKK' || h === 'NKK_Lama' || h === 'NKK_Baru' || h === 'No_HP') && val !== '') {
+        if ((h === 'NIK' || h === 'NIK_Penerima' || h === 'NKK' || h === 'NKK_Lama' || h === 'NKK_Baru' || h === 'No_HP') && val !== '') {
           return "'" + String(val).replace(/^'/, '');
         }
         return val;
@@ -251,9 +303,9 @@ function doPost(e) {
         var cellVal = String(allValues[r][0]).replace(/^'/, '');
         if (cellVal === targetVal || (data._rowIndex && data._rowIndex === r + 1)) {
           var updatedRow = headers.map(function(h, idx) {
-            if (data[h] === undefined) return allValues[r][idx];
+            if (data[h] === undefined) return allValues[r][idx] !== undefined ? allValues[r][idx] : '';
             var val = data[h];
-            if ((h === 'NIK' || h === 'NKK' || h === 'No_HP') && val !== '') return "'" + String(val).replace(/^'/, '');
+            if ((h === 'NIK' || h === 'NIK_Penerima' || h === 'NKK' || h === 'No_HP') && val !== '') return "'" + String(val).replace(/^'/, '');
             return val;
           });
           sheet.getRange(r + 1, 1, 1, headers.length).setValues([updatedRow]);
@@ -265,7 +317,7 @@ function doPost(e) {
 
     if (action === 'DELETE') {
       var rows = sheet.getDataRange().getValues();
-      var delId = String(data[headers[0]] || data.id || data.ID || data.ID_User || data.nik || data.kodeBarang || '').replace(/^'/, '');
+      var delId = String(data[headers[0]] || data.id || data.ID || data.ID_User || data.ID_Penyaluran || data.nik || data.kodeBarang || '').replace(/^'/, '');
       for (var d = rows.length - 1; d >= 1; d--) {
         if (String(rows[d][0]).replace(/^'/, '') === delId || String(rows[d][1]).replace(/^'/, '') === delId) {
           sheet.deleteRow(d + 1);
