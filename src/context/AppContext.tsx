@@ -423,25 +423,28 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
     );
 
-    // Background sync on initial startup (Apps Script fallback if direct OAuth token not active yet)
-    syncWithGoogleSheets({ ...db, auditLogs }).then((res) => {
-      if (res.updatedDb) {
-        setUsers(res.updatedDb.users);
-        setJemaat(res.updatedDb.jemaat);
-        setKunjungan(res.updatedDb.kunjungan);
-        setInventaris(res.updatedDb.inventaris);
-        setMutasi(res.updatedDb.mutasi);
-        setDiakonia(res.updatedDb.diakonia || []);
-        if (res.updatedDb.auditLogs) {
-          setAuditLogs(res.updatedDb.auditLogs);
-          try {
-            localStorage.setItem(AUDIT_STORAGE_KEY, JSON.stringify(res.updatedDb.auditLogs));
-          } catch {}
+    // Background sync on initial startup only when using legacy Apps Script (skip if Direct Google Sheets is configured)
+    const savedSheetId = localStorage.getItem(GSHEET_ID_KEY);
+    if (!savedSheetId) {
+      syncWithGoogleSheets({ ...db, auditLogs }).then((res) => {
+        if (res.updatedDb) {
+          setUsers(res.updatedDb.users);
+          setJemaat(res.updatedDb.jemaat);
+          setKunjungan(res.updatedDb.kunjungan);
+          setInventaris(res.updatedDb.inventaris);
+          setMutasi(res.updatedDb.mutasi);
+          setDiakonia(res.updatedDb.diakonia || []);
+          if (res.updatedDb.auditLogs) {
+            setAuditLogs(res.updatedDb.auditLogs);
+            try {
+              localStorage.setItem(AUDIT_STORAGE_KEY, JSON.stringify(res.updatedDb.auditLogs));
+            } catch {}
+          }
+          setLastSync(res.updatedDb.lastSync);
+          setIsOnline(res.updatedDb.isOnline);
         }
-        setLastSync(res.updatedDb.lastSync);
-        setIsOnline(res.updatedDb.isOnline);
-      }
-    });
+      });
+    }
 
     return () => {
       unsubscribeGoogleAuth();
@@ -461,11 +464,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const login = (username: string, password?: string): boolean => {
-    const found = users.find(
-      (u) =>
-        u.username.toLowerCase() === username.toLowerCase().trim() &&
-        (!password || u.password === password)
-    );
+    const cleanUsername = username.trim().toLowerCase();
+    const found = users.find((u) => {
+      if (u.username.trim().toLowerCase() !== cleanUsername) return false;
+      if (password === undefined) return true;
+      const storedPassword = u.password ?? '';
+      return storedPassword === password || storedPassword.trim() === password.trim();
+    });
     if (found) {
       setCurrentUser(found);
       localStorage.setItem(AUTH_USER_KEY, JSON.stringify(found));
@@ -1548,7 +1553,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       addToast('error', 'Akses Ditolak', 'Hanya Super Admin yang dapat mengelola akun user.');
       return false;
     }
-    if (users.some((u) => u.username.toLowerCase() === data.username.toLowerCase().trim())) {
+    if (users.some((u) => u.username.trim().toLowerCase() === data.username.toLowerCase().trim())) {
       addToast('error', 'Username Sudah Ada', `Username "${data.username}" sudah digunakan.`);
       return false;
     }
@@ -1557,11 +1562,21 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const updated = [...users, newRecord];
     setUsers(updated);
     saveLocalDatabase({ users: updated });
+    if (connectedSpreadsheetId) {
+      updatePendingSyncCount(1);
+      addToast(
+        'info',
+        'User Disimpan Lokal',
+        `Akun "${newRecord.username}" disimpan di browser ini. Klik "Kirim" ke Google Sheets agar berlaku di perangkat lain.`
+      );
+      return true;
+    }
     const remoteRes = await postActionToAppsScript('ADD', 'Users', newRecord);
     if (remoteRes.success) {
       addToast('success', 'User Tersimpan', `Akun "${newRecord.username}" tersinkron ke sheet Users.`);
     } else {
-      addToast('warning', 'Disimpan Lokal (Sheet Belum Siap)', `Akun "${newRecord.username}" disimpan lokal. Catatan Sheet: ${remoteRes.message}`);
+      updatePendingSyncCount(1);
+      addToast('warning', 'Disimpan Lokal (Perlu Sinkron Sheets)', `Akun "${newRecord.username}" baru tersimpan di browser ini.`);
     }
     return true;
   };
@@ -1579,11 +1594,25 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setCurrentUser(target);
       localStorage.setItem(AUTH_USER_KEY, JSON.stringify(target));
     }
+    if (connectedSpreadsheetId) {
+      updatePendingSyncCount(1);
+      addToast(
+        'info',
+        'User Diperbarui Lokal',
+        `Akun "${target?.username}" diperbarui di browser ini. Klik "Kirim" ke Google Sheets agar berlaku di perangkat/domain lain.`
+      );
+      return true;
+    }
     const remoteRes = await postActionToAppsScript('UPDATE', 'Users', target);
     if (remoteRes.success) {
       addToast('success', 'User Diperbarui', `Akun "${target?.username}" diperbarui di Google Sheets.`);
     } else {
-      addToast('success', 'User Diperbarui Lokal', `Akun "${target?.username}" diperbarui di aplikasi.`);
+      updatePendingSyncCount(1);
+      addToast(
+        'warning',
+        'User Diperbarui Lokal',
+        `Akun "${target?.username}" diperbarui di browser ini (belum tersinkron ke Google Sheets).`
+      );
     }
     return true;
   };
@@ -1601,7 +1630,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const updated = users.filter((u) => u.id !== id);
     setUsers(updated);
     saveLocalDatabase({ users: updated });
-    await postActionToAppsScript('DELETE', 'Users', { id, ID_User: id, Username: target?.username });
+    if (connectedSpreadsheetId) {
+      updatePendingSyncCount(1);
+    } else {
+      const remoteRes = await postActionToAppsScript('DELETE', 'Users', { id, ID_User: id, Username: target?.username });
+      if (!remoteRes.success) updatePendingSyncCount(1);
+    }
     addToast('info', 'User Dihapus', `Akun "${target?.username}" telah dihapus.`);
     return true;
   };

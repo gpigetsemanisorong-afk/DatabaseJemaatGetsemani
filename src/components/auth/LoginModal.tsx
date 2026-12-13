@@ -1,18 +1,26 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { Lock, User, Key, Eye, EyeOff, ShieldCheck } from 'lucide-react';
+import { Lock, User, Key, Eye, EyeOff, ShieldCheck, AlertCircle } from 'lucide-react';
 
 export const LoginModal: React.FC = () => {
   const { currentUser, login } = useApp();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
 
   if (currentUser) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    login(username, password);
+    const ok = login(username, password);
+    if (!ok) {
+      setLoginError(
+        'Username atau kata sandi tidak cocok di browser ini. Periksa huruf besar/kecil kata sandi, atau jika akun baru diubah di perangkat/alamat lain, masuk sebagai superadmin lalu Tarik Data dari Google Sheets.'
+      );
+    } else {
+      setLoginError(null);
+    }
   };
 
   return (
@@ -39,6 +47,13 @@ export const LoginModal: React.FC = () => {
         {/* Form Body */}
         <div className="p-6 space-y-5">
           <form onSubmit={handleSubmit} className="space-y-4">
+            {loginError && (
+              <div className="flex items-start gap-2.5 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-500/40 text-xs text-rose-700 dark:text-rose-200">
+                <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                <span className="leading-relaxed">{loginError}</span>
+              </div>
+            )}
+
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-zinc-300 mb-1">
                 Username Akun
@@ -48,7 +63,10 @@ export const LoginModal: React.FC = () => {
                 <input
                   type="text"
                   value={username}
-                  onChange={(e) => setUsername(e.target.value)}
+                  onChange={(e) => {
+                    setUsername(e.target.value);
+                    if (loginError) setLoginError(null);
+                  }}
                   placeholder="Masukkan username"
                   className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-[#18181d] border border-slate-300 dark:border-amber-500/25 rounded-xl focus:bg-white dark:focus:bg-[#1c1c22] focus:outline-hidden focus:ring-2 focus:ring-amber-500 font-medium text-slate-900 dark:text-zinc-100"
                   required
@@ -65,7 +83,10 @@ export const LoginModal: React.FC = () => {
                 <input
                   type={showPassword ? 'text' : 'password'}
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (loginError) setLoginError(null);
+                  }}
                   placeholder="Masukkan kata sandi"
                   className="w-full pl-9 pr-10 py-2 text-xs bg-slate-50 dark:bg-[#18181d] border border-slate-300 dark:border-amber-500/25 rounded-xl focus:bg-white dark:focus:bg-[#1c1c22] focus:outline-hidden focus:ring-2 focus:ring-amber-500 text-slate-900 dark:text-zinc-100"
                   required
