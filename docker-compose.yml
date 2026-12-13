@@ -1,0 +1,32 @@
+name: gpi-getsemani-db
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: gpi-getsemani-db:latest
+    container_name: gpi-getsemani-db
+    restart: unless-stopped
+    ports:
+      - "3080:80"
+    x-casaos:
+      envs: []
+      ports:
+        - container: "80"
+          description:
+            en_us: "Web UI Port (hindari bentrok port 80 & 3000)"
+x-casaos:
+  architectures:
+    - amd64
+  main: app
+  author: GPI Getsemani Sorong
+  category: Utilities
+  port_map: "3080"
+  scheme: http
+  index: /
+  title:
+    en_us: Database Jemaat GPI Getsemani
+  tagline:
+    en_us: Sistem Manajemen Database Jemaat, KK, Inventaris & Google Drive/Sheets
+  description:
+    en_us: Aplikasi manajemen data jemaat GPI Getsemani Sorong berjalan di port 3080.

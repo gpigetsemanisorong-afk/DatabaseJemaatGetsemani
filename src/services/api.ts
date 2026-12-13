@@ -19,9 +19,17 @@ const STORAGE_KEYS = {
   INVENTARIS: 'gpi_getsemani_inventaris_v1',
   MUTASI: 'gpi_getsemani_mutasi_v1',
   DIAKONIA: 'gpi_getsemani_diakonia_v1',
+  AUDIT_LOGS: 'gpi_getsemani_audit_logs_v1',
   LAST_SYNC: 'gpi_getsemani_last_sync_v1',
   API_URL_OVERRIDE: 'gpi_getsemani_api_url_v1',
+  DUMMY_PURGED: 'gpi_getsemani_dummy_purged_v1',
 };
+
+const LEGACY_DUMMY_JEMAAT_ID_RE = /^jem-(?:[1-9]|[1-9]\d|100)$/;
+const LEGACY_DUMMY_KUNJUNGAN_IDS = new Set(['kunj-1', 'kunj-2', 'kunj-3']);
+const LEGACY_DUMMY_INVENTARIS_IDS = new Set(['inv-1', 'inv-2', 'inv-3', 'inv-4', 'inv-5', 'inv-6', 'inv-7']);
+const LEGACY_DUMMY_MUTASI_IDS = new Set(['mut-1', 'mut-2', 'mut-3']);
+const LEGACY_DUMMY_AUDIT_IDS = new Set(['log-1', 'log-2', 'log-3']);
 
 export function getApiUrl(): string {
   try {
@@ -94,7 +102,7 @@ function normalizeDate(val: unknown, fallback = ''): string {
   return s || fallback;
 }
 
-// Load database from localStorage, pre-seeded with initial Getsemani data
+// Load database from localStorage (clean start without dummy records; keeps default login users)
 export function loadDatabase(): AppDatabase {
   try {
     const rawUsers = localStorage.getItem(STORAGE_KEYS.USERS);
@@ -119,56 +127,59 @@ export function loadDatabase(): AppDatabase {
     }
 
     let jemaat: Jemaat[] = rawJemaat ? JSON.parse(rawJemaat) : INITIAL_JEMAAT;
-    const kunjungan = rawKunjungan ? JSON.parse(rawKunjungan) : INITIAL_KUNJUNGAN;
-    const inventaris = rawInventaris ? JSON.parse(rawInventaris) : INITIAL_INVENTARIS;
-    const mutasi = rawMutasi ? JSON.parse(rawMutasi) : INITIAL_MUTASI;
+    let kunjungan: KunjunganPastoral[] = rawKunjungan ? JSON.parse(rawKunjungan) : INITIAL_KUNJUNGAN;
+    let inventaris: Inventaris[] = rawInventaris ? JSON.parse(rawInventaris) : INITIAL_INVENTARIS;
+    let mutasi: Mutasi[] = rawMutasi ? JSON.parse(rawMutasi) : INITIAL_MUTASI;
     const diakonia: DiakoniaPenyaluran[] = rawDiakonia ? JSON.parse(rawDiakonia) : [];
 
-    // Merge any missing initial seed jemaat so new items appear even if previously loaded
-    if (rawJemaat && Array.isArray(jemaat)) {
-      const existingIds = new Set(jemaat.map((j) => j.id));
-      const missingInitial = INITIAL_JEMAAT.filter((initJ) => !existingIds.has(initJ.id));
-      let needsSave = false;
-
-      if (missingInitial.length > 0) {
-        jemaat = [...jemaat, ...missingInitial];
-        needsSave = true;
+    // One-time cleanup of legacy dummy records already stored in localStorage while preserving user-added data
+    const alreadyPurged = localStorage.getItem(STORAGE_KEYS.DUMMY_PURGED) === 'true';
+    if (!alreadyPurged) {
+      if (Array.isArray(jemaat)) {
+        jemaat = jemaat.filter((j) => !LEGACY_DUMMY_JEMAAT_ID_RE.test(String(j.id || '')));
+      } else {
+        jemaat = [];
+      }
+      if (Array.isArray(kunjungan)) {
+        kunjungan = kunjungan.filter((k) => !LEGACY_DUMMY_KUNJUNGAN_IDS.has(String(k.id || '')));
+      } else {
+        kunjungan = [];
+      }
+      if (Array.isArray(inventaris)) {
+        inventaris = inventaris.filter((i) => !LEGACY_DUMMY_INVENTARIS_IDS.has(String(i.id || '')));
+      } else {
+        inventaris = [];
+      }
+      if (Array.isArray(mutasi)) {
+        mutasi = mutasi.filter((m) => !LEGACY_DUMMY_MUTASI_IDS.has(String(m.id || '')));
+      } else {
+        mutasi = [];
       }
 
-      // Ensure statusMutasi is populated for existing items
-      jemaat = jemaat.map((j) => {
-        if (j.id === 'jem-3' && !j.statusMutasi) {
-          needsSave = true;
-          return {
-            ...j,
-            statusMutasi: 'Akan Mutasi' as const,
-            rencanaMutasiDetail: 'Rencana atestasi pindah studi perguruan tinggi ke Klasis Jayapura pada akhir bulan ini',
-          };
-        }
-        if (!j.statusMutasi) {
-          needsSave = true;
-          return {
-            ...j,
-            statusMutasi: j.statusKeanggotaan === 'Dinonaktifkan' ? ('Sudah Mutasi' as const) : ('Normal' as const),
-          };
-        }
-        return j;
-      });
-
-      if (needsSave) {
-        saveLocalDatabase({ jemaat });
+      const rawAudit = localStorage.getItem(STORAGE_KEYS.AUDIT_LOGS);
+      if (rawAudit) {
+        try {
+          const parsedAudit = JSON.parse(rawAudit);
+          if (Array.isArray(parsedAudit)) {
+            const cleanedAudit = parsedAudit.filter((l: { id?: string }) => !LEGACY_DUMMY_AUDIT_IDS.has(String(l?.id || '')));
+            localStorage.setItem(STORAGE_KEYS.AUDIT_LOGS, JSON.stringify(cleanedAudit));
+          }
+        } catch {}
       }
+
+      saveLocalDatabase({ users, jemaat, kunjungan, inventaris, mutasi, diakonia });
+      localStorage.setItem(STORAGE_KEYS.DUMMY_PURGED, 'true');
     } else if (!rawJemaat) {
       saveLocalDatabase({ users, jemaat, kunjungan, inventaris, mutasi, diakonia, lastSync: null, isOnline: true });
     }
 
     return {
       users,
-      jemaat,
-      kunjungan,
-      inventaris,
-      mutasi,
-      diakonia,
+      jemaat: Array.isArray(jemaat) ? jemaat : [],
+      kunjungan: Array.isArray(kunjungan) ? kunjungan : [],
+      inventaris: Array.isArray(inventaris) ? inventaris : [],
+      mutasi: Array.isArray(mutasi) ? mutasi : [],
+      diakonia: Array.isArray(diakonia) ? diakonia : [],
       lastSync,
       isOnline: true,
     };
@@ -176,10 +187,10 @@ export function loadDatabase(): AppDatabase {
     console.error('Error loading local database:', err);
     return {
       users: INITIAL_USERS,
-      jemaat: INITIAL_JEMAAT,
-      kunjungan: INITIAL_KUNJUNGAN,
-      inventaris: INITIAL_INVENTARIS,
-      mutasi: INITIAL_MUTASI,
+      jemaat: [],
+      kunjungan: [],
+      inventaris: [],
+      mutasi: [],
       diakonia: [],
       lastSync: null,
       isOnline: false,
@@ -492,7 +503,7 @@ export function toSheetPayload(sheet: string, data: Record<string, unknown>): Re
 }
 
 /**
- * Resets all database tables back to the initial church seed data
+ * Resets all church database tables to clean empty state while preserving default login accounts
  */
 export async function resetAllDataToSeed(): Promise<{ success: boolean; message: string }> {
   try {
@@ -502,21 +513,23 @@ export async function resetAllDataToSeed(): Promise<{ success: boolean; message:
     localStorage.removeItem(STORAGE_KEYS.INVENTARIS);
     localStorage.removeItem(STORAGE_KEYS.MUTASI);
     localStorage.removeItem(STORAGE_KEYS.DIAKONIA);
+    localStorage.removeItem(STORAGE_KEYS.AUDIT_LOGS);
     localStorage.removeItem(STORAGE_KEYS.LAST_SYNC);
 
     saveLocalDatabase({
       users: INITIAL_USERS,
-      jemaat: INITIAL_JEMAAT,
-      kunjungan: INITIAL_KUNJUNGAN,
-      inventaris: INITIAL_INVENTARIS,
-      mutasi: INITIAL_MUTASI,
+      jemaat: [],
+      kunjungan: [],
+      inventaris: [],
+      mutasi: [],
       diakonia: [],
       lastSync: new Date().toISOString(),
     });
+    localStorage.setItem(STORAGE_KEYS.DUMMY_PURGED, 'true');
 
     return {
       success: true,
-      message: 'Database berhasil direset ke data default jemaat & 4 user GPI Getsemani.',
+      message: 'Database berhasil dikosongkan bersih tanpa data dummy (4 akun login default tetap dipertahankan).',
     };
   } catch (err: unknown) {
     const errorMsg = err instanceof Error ? err.message : 'Gagal reset data';

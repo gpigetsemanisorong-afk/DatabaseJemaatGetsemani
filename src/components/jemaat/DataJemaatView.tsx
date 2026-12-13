@@ -171,10 +171,10 @@ export const DataJemaatView: React.FC = () => {
               <button
                 onClick={() => setIsImportModalOpen(true)}
                 className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition-colors"
-                title="Impor banyak data jemaat sekaligus dari file Excel (.xlsx) atau CSV"
+                title="Impor data baru atau update massal data jemaat dari file Excel (.xlsx) / CSV"
               >
                 <Upload className="w-4 h-4" />
-                <span>Impor Excel / CSV</span>
+                <span>Impor / Update Excel</span>
               </button>
 
               <button

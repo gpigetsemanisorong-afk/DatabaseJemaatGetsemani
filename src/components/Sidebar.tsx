@@ -395,7 +395,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenResetModal }) => {
           <button
             onClick={onOpenResetModal}
             className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 border border-rose-200 dark:border-rose-800/50 transition-colors"
-            title="Kembalikan semua tabel database ke data awal seed (Super Admin only)"
+            title="Kosongkan semua tabel database aplikasi (Super Admin only)"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>Reset Semua Data</span>

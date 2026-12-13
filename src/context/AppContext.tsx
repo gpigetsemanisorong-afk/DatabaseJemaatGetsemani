@@ -182,7 +182,10 @@ interface AppContextType {
   addJemaat: (data: Omit<Jemaat, 'id'>) => Promise<boolean>;
   updateJemaat: (id: string, data: Partial<Jemaat>) => Promise<boolean>;
   deleteJemaat: (id: string) => Promise<boolean>;
-  importJemaatBulk: (records: Omit<Jemaat, 'id'>[]) => Promise<{ added: number; skipped: number }>;
+  importJemaatBulk: (
+    records: (Omit<Jemaat, 'id'> & { targetId?: string })[],
+    options?: { mode?: 'skip_existing' | 'upsert' }
+  ) => Promise<{ added: number; updated: number; skipped: number }>;
 
   // Kunjungan actions
   addKunjungan: (data: Omit<KunjunganPastoral, 'id'>) => Promise<boolean>;
@@ -341,44 +344,18 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const AUDIT_STORAGE_KEY = 'gpi_getsemani_audit_logs_v1';
-  const INITIAL_AUDIT_LOGS: AuditLog[] = [
-    {
-      id: 'log-1',
-      timestamp: new Date(Date.now() - 3600000 * 24 * 2).toISOString(),
-      username: 'superadmin',
-      nama: 'Pdt. Dr. J. Rumbiak, M.Th',
-      role: 'Super Admin',
-      actionType: 'BACKUP_DB',
-      description: 'Melakukan backup arsip database JSON ke perangkat lokal.',
-    },
-    {
-      id: 'log-2',
-      timestamp: new Date(Date.now() - 3600000 * 5).toISOString(),
-      username: 'admin1',
-      nama: 'Dkn. Sarah Huliselan, S.E.',
-      role: 'Admin / Sekretariat',
-      actionType: 'TAMBAH_JEMAAT',
-      description: 'Menambahkan data warga jemaat baru: Markus Malessy (Sektor Filadelfia).',
-    },
-    {
-      id: 'log-3',
-      timestamp: new Date(Date.now() - 3600000 * 2).toISOString(),
-      username: 'admin2',
-      nama: 'Pnt. Yosia Selanno, S.Kom',
-      role: 'Admin / Sekretariat',
-      actionType: 'EDIT_KK',
-      description: 'Memperbarui data Kartu Keluarga (NKK: 9171012304920001 - Keluarga Huliselan).',
-    },
-  ];
 
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>(() => {
     try {
       const saved = localStorage.getItem(AUDIT_STORAGE_KEY);
       if (saved) {
-        return JSON.parse(saved);
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((l: AuditLog) => !['log-1', 'log-2', 'log-3'].includes(l.id));
+        }
       }
     } catch {}
-    return INITIAL_AUDIT_LOGS;
+    return [];
   });
 
   const addAuditLog = (actionType: AuditLog['actionType'], description: string, overrideUser?: User) => {
@@ -1503,6 +1480,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setInventaris(db.inventaris);
       setMutasi(db.mutasi);
       setDiakonia(db.diakonia || []);
+      setAuditLogs([]);
       setLastSync(db.lastSync);
       updatePendingSyncCount('reset');
       addToast('success', 'Reset Berhasil', res.message);
@@ -1693,64 +1671,119 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const importJemaatBulk = async (
-    records: Omit<Jemaat, 'id'>[]
-  ): Promise<{ added: number; skipped: number }> => {
+    records: (Omit<Jemaat, 'id'> & { targetId?: string })[],
+    options?: { mode?: 'skip_existing' | 'upsert' }
+  ): Promise<{ added: number; updated: number; skipped: number }> => {
+    const mode = options?.mode || 'skip_existing';
     if (!canEditJemaat) {
       addToast('error', 'Akses Terbatas', 'Role Anda tidak memiliki izin mengimpor data jemaat.');
-      return { added: 0, skipped: records.length };
+      return { added: 0, updated: 0, skipped: records.length };
     }
 
-    const existingNiks = new Set(jemaat.map((j) => j.nik.trim()));
+    const existingById = new Map(jemaat.map((j) => [j.id.trim(), j]));
+    const existingByNik = new Map(jemaat.map((j) => [j.nik.trim(), j]));
+    const seenIdsInBatch = new Set<string>();
+    const seenNiksInBatch = new Set<string>();
     const nowIso = new Date().toISOString();
     const baseTime = Date.now();
     const toAdd: Jemaat[] = [];
+    const toUpdateMap = new Map<string, Jemaat>();
     let skipped = 0;
 
-    records.forEach((rec, idx) => {
+    records.forEach((rawRec, idx) => {
+      const { targetId, ...rec } = rawRec;
       const cleanNik = (rec.nik || '').trim();
-      if (!cleanNik || existingNiks.has(cleanNik)) {
+      if (!cleanNik) {
         skipped++;
         return;
       }
-      existingNiks.add(cleanNik);
+
+      const matchedById = targetId ? existingById.get(targetId.trim()) : undefined;
+      const matchedByNik = existingByNik.get(cleanNik);
+      const matched = matchedById || matchedByNik;
+
+      if (matched) {
+        if (mode === 'skip_existing' || seenIdsInBatch.has(matched.id) || seenNiksInBatch.has(cleanNik)) {
+          skipped++;
+          return;
+        }
+        seenIdsInBatch.add(matched.id);
+        seenNiksInBatch.add(cleanNik);
+        toUpdateMap.set(matched.id, {
+          ...matched,
+          ...rec,
+          id: matched.id,
+          fotoUrl: rec.fotoUrl || matched.fotoUrl,
+          createdAt: matched.createdAt || rec.createdAt || nowIso,
+          updatedAt: nowIso,
+        });
+        return;
+      }
+
+      if (seenNiksInBatch.has(cleanNik)) {
+        skipped++;
+        return;
+      }
+
+      seenNiksInBatch.add(cleanNik);
       toAdd.push({
         ...rec,
         id: `jem-imp-${baseTime}-${idx}`,
-        createdAt: nowIso,
+        createdAt: rec.createdAt || nowIso,
         updatedAt: nowIso,
       });
     });
 
-    if (toAdd.length === 0) {
-      addToast('warning', 'Tidak Ada Data Baru', `Semua ${skipped} baris dilewati karena NIK kosong atau sudah terdaftar.`);
-      return { added: 0, skipped };
+    const toUpdate = Array.from(toUpdateMap.values());
+
+    if (toAdd.length === 0 && toUpdate.length === 0) {
+      addToast(
+        'warning',
+        'Tidak Ada Perubahan Data',
+        `Semua ${skipped} baris dilewati karena NIK kosong, duplikat, atau sudah terdaftar.`
+      );
+      return { added: 0, updated: 0, skipped };
     }
 
-    const updated = [...toAdd, ...jemaat];
-    setJemaat(updated);
-    saveLocalDatabase({ jemaat: updated });
+    const updatedExistingList = jemaat.map((item) => toUpdateMap.get(item.id) || item);
+    const nextJemaat = [...toAdd, ...updatedExistingList];
+    setJemaat(nextJemaat);
+    saveLocalDatabase({ jemaat: nextJemaat });
+
+    const summaryParts: string[] = [];
+    if (toAdd.length > 0) summaryParts.push(`${toAdd.length} baru ditambahkan`);
+    if (toUpdate.length > 0) summaryParts.push(`${toUpdate.length} data diperbarui`);
+    if (skipped > 0) summaryParts.push(`${skipped} dilewati`);
 
     addToast(
       'success',
-      'Impor Massal Berhasil',
-      `${toAdd.length} data jemaat baru ditambahkan${skipped > 0 ? ` (${skipped} duplikat dilewati)` : ''}.`
+      toUpdate.length > 0 ? 'Impor & Update Massal Berhasil' : 'Impor Massal Berhasil',
+      `${summaryParts.join(', ')}.`
     );
     addAuditLog(
       'IMPOR_JEMAAT',
-      `Mengimpor ${toAdd.length} data jemaat secara massal dari file Excel/CSV (${skipped} dilewati)`
+      `Proses massal Excel/CSV: ${summaryParts.join(', ')}`
     );
 
-    // Sync imported rows quietly in background
+    // Sync imported/updated rows quietly in background
+    const combinedSync = [
+      ...toAdd.map((row) => ({ action: 'ADD' as const, row })),
+      ...toUpdate.map((row) => ({ action: 'UPDATE' as const, row })),
+    ];
     let failedPush = 0;
-    for (const row of toAdd.slice(0, 50)) {
-      const res = await postActionToAppsScript('ADD', 'Jemaat', row).catch(() => ({ success: false }));
+    for (const item of combinedSync.slice(0, 50)) {
+      const res = await postActionToAppsScript(item.action, 'Jemaat', item.row).catch(() => ({
+        success: false,
+      }));
       if (!res.success) failedPush++;
     }
-    if (failedPush > 0 || toAdd.length > 50) {
-      updatePendingSyncCount(Math.max(failedPush, toAdd.length > 50 ? toAdd.length - 50 : 0));
+    if (failedPush > 0 || combinedSync.length > 50) {
+      updatePendingSyncCount(
+        Math.max(failedPush, combinedSync.length > 50 ? combinedSync.length - 50 : 0)
+      );
     }
 
-    return { added: toAdd.length, skipped };
+    return { added: toAdd.length, updated: toUpdate.length, skipped };
   };
 
   // KUNJUNGAN CRUD

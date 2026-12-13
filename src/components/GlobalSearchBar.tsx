@@ -159,7 +159,7 @@ export const GlobalSearchBar: React.FC<GlobalSearchBarProps> = ({ variant = 'das
           </p>
           <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
             <span>Contoh:</span>
-            {['Huliselan', 'Malessy', 'Leatemia', 'JG0101'].map((sample) => (
+            {['Filadelfia', 'Petra', 'Jemaat Tetap', 'JG'].map((sample) => (
               <button
                 key={sample}
                 type="button"

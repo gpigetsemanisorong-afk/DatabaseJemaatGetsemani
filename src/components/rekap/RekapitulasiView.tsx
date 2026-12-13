@@ -43,6 +43,15 @@ export const RekapitulasiView: React.FC<RekapitulasiViewProps> = ({
     return jemaat.filter((j) => j.statusKeanggotaan !== 'Dinonaktifkan');
   }, [jemaat]);
 
+  const ketuaPhmj = useMemo(
+    () => activeJemaat.find((j) => j.jabatanStruktural === 'Ketua PHMJ'),
+    [activeJemaat]
+  );
+  const sekretarisPhmj = useMemo(
+    () => activeJemaat.find((j) => j.jabatanStruktural === 'Sekretaris PHMJ'),
+    [activeJemaat]
+  );
+
   // Sektor & Unit Summary Computation
   const sektorUnitData = useMemo(() => {
     const list = [
@@ -515,7 +524,7 @@ export const RekapitulasiView: React.FC<RekapitulasiViewProps> = ({
             <p className="text-slate-600">Mengetahui,</p>
             <p className="font-semibold text-slate-800">Sekretaris PHMJ Getsemani</p>
             <div className="h-16 flex items-end justify-center font-bold underline">
-              Pnt. Yan Kambuaya, S.Sos
+              {sekretarisPhmj ? sekretarisPhmj.nama : '........................................'}
             </div>
           </div>
 
@@ -523,7 +532,7 @@ export const RekapitulasiView: React.FC<RekapitulasiViewProps> = ({
             <p className="text-slate-600">Sorong, {new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
             <p className="font-semibold text-slate-800">Ketua PHMJ Getsemani</p>
             <div className="h-16 flex items-end justify-center font-bold underline">
-              Pdt. Marthen Wanma, S.Th
+              {ketuaPhmj ? ketuaPhmj.nama : '........................................'}
             </div>
           </div>
         </div>

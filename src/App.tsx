@@ -160,10 +160,10 @@ const MainLayout: React.FC = () => {
         isOpen={isResetModalOpen}
         onClose={() => setIsResetModalOpen(false)}
         onConfirm={handleConfirmReset}
-        title="Reset Seluruh Database Jemaat"
-        description="Peringatan Super Admin: Tindakan ini akan mengembalikan seluruh data jemaat, nomor kartu keluarga, kunjungan pastoral, inventaris, dan mutasi ke dataset bawaan resmi GPI Getsemani. Seluruh penambahan data baru akan dihapus."
+        title="Kosongkan Seluruh Database Jemaat"
+        description="Peringatan Super Admin: Tindakan ini akan menghapus dan mengosongkan seluruh data jemaat, kartu keluarga, kunjungan pastoral, inventaris, mutasi, diakonia, dan log aktivitas di aplikasi (4 akun login default tetap dipertahankan)."
         confirmKeyword="RESET GETSEMANI"
-        confirmButtonText="Ya, Reset Semua Data Sekarang"
+        confirmButtonText="Ya, Kosongkan Semua Data"
         isDestructive={true}
       />
 

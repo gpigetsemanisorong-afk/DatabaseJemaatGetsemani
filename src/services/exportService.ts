@@ -14,9 +14,13 @@ import {
   StatusSosial,
   HubunganKeluarga,
   StatusKeanggotaan,
+  StatusMutasi,
   SektorName,
   UnitName,
   WadahKategorial,
+  JabatanStruktural,
+  JabatanPelayan,
+  JabatanWadah,
 } from '../types';
 import { calculateAge, determineWadahKategorial, generateNKK, UNIT_OPTIONS } from './nkkGenerator';
 
@@ -345,6 +349,32 @@ export function parseDatabaseJSON(jsonText: string): {
   }
 }
 
+function forceStringCells(ws: XLSX.WorkSheet, colNames: string[]) {
+  const ref = ws['!ref'];
+  if (!ref) return;
+  const range = XLSX.utils.decode_range(ref);
+  const targetCols: number[] = [];
+
+  for (let c = range.s.c; c <= range.e.c; c++) {
+    const headerCell = ws[XLSX.utils.encode_cell({ r: range.s.r, c })];
+    if (headerCell && colNames.includes(String(headerCell.v || '').trim())) {
+      targetCols.push(c);
+    }
+  }
+
+  for (let r = range.s.r + 1; r <= range.e.r; r++) {
+    for (const c of targetCols) {
+      const addr = XLSX.utils.encode_cell({ r, c });
+      const cell = ws[addr];
+      if (cell) {
+        cell.t = 's';
+        cell.v = cell.v === null || cell.v === undefined ? '' : String(cell.v);
+        cell.z = '@';
+      }
+    }
+  }
+}
+
 /**
  * Download official Excel (.xlsx) template for bulk importing Jemaat data
  */
@@ -401,7 +431,7 @@ export function downloadJemaatImportTemplate() {
   ];
 
   const guideRows = [
-    { Kolom: 'NIK', Keterangan: 'Wajib 16 digit angka sesuai KTP. Gunakan tanda petik di Excel atau format Text agar angka 0 tidak hilang.' },
+    { Kolom: 'NIK', Keterangan: 'Wajib 16 digit angka sesuai KTP. Gunakan format Text agar angka 0 tidak hilang.' },
     { Kolom: 'NKK', Keterangan: 'Nomor Kartu Keluarga (18 karakter). Jika dikosongkan, sistem akan membuatkan NKK otomatis.' },
     { Kolom: 'Jenis Kelamin', Keterangan: 'Isi: Laki-laki atau Perempuan' },
     { Kolom: 'Tanggal Lahir', Keterangan: 'Format YYYY-MM-DD (contoh: 1985-05-12) atau DD/MM/YYYY' },
@@ -412,11 +442,85 @@ export function downloadJemaatImportTemplate() {
   ];
 
   const wsData = XLSX.utils.json_to_sheet(sampleRows);
+  forceStringCells(wsData, ['NIK', 'NKK', 'No HP']);
   const wsGuide = XLSX.utils.json_to_sheet(guideRows);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, wsData, 'Template_Jemaat');
   XLSX.utils.book_append_sheet(wb, wsGuide, 'Panduan_Pengisian');
   XLSX.writeFile(wb, 'Template_Impor_Jemaat_GPI_Getsemani.xlsx');
+}
+
+/**
+ * Download current Jemaat database as an editable Excel (.xlsx) workbook for bulk updates
+ */
+export function downloadJemaatEditTemplate(jemaatList: Jemaat[]) {
+  const rows = jemaatList.map((j) => ({
+    'ID Sistem': j.id,
+    NIK: j.nik,
+    NKK: j.nkk,
+    'Nama Lengkap': j.nama,
+    'Jenis Kelamin': j.jenisKelamin,
+    'Tempat Lahir': j.tempatLahir,
+    'Tanggal Lahir': j.tanggalLahir,
+    'Gol Darah': j.golonganDarah,
+    Pendidikan: j.pendidikan,
+    Pekerjaan: j.pekerjaan === 'Lain-lain' ? (j.pekerjaanLainnya || 'Lain-lain') : j.pekerjaan,
+    Disabilitas: j.disabilitas,
+    'Detail Disabilitas': j.disabilitasDetail || '',
+    'Status Sosial': j.statusSosial,
+    'Hubungan Keluarga': j.hubunganKeluarga,
+    'Status Keanggotaan': j.statusKeanggotaan,
+    'Status Mutasi': j.statusMutasi || (j.statusKeanggotaan === 'Dinonaktifkan' ? 'Sudah Mutasi' : 'Normal'),
+    'Rencana Mutasi': j.rencanaMutasiDetail || '',
+    Sektor: j.sektor,
+    Unit: j.unit,
+    'Wadah Kategorial': j.wadahKategorial,
+    'Pengurus Wadah': j.pengurusIntiWadah,
+    'Jabatan Struktural': j.jabatanStruktural,
+    'Jabatan Pelayan': j.jabatanPelayan,
+    'Tgl Baptis': j.tglBaptis || '',
+    'Tgl Sidi': j.tglSidi || '',
+    'Tgl Nikah': j.tglNikah || '',
+    'No HP': j.noHp || '',
+    Email: j.email || '',
+    Alamat: j.alamat,
+    Keterangan: j.keterangan || '',
+  }));
+
+  const guideRows = [
+    {
+      Kolom: 'ID Sistem (JANGAN DIUBAH)',
+      Keterangan: 'Kode unik internal untuk mencocokkan jemaat saat update massal, termasuk jika Anda mengoreksi NIK yang salah ketik. Untuk menambah jemaat baru di file ini, kosongkan kolom ID Sistem.',
+    },
+    {
+      Kolom: 'NIK & NKK',
+      Keterangan: 'NIK wajib 16 digit angka. Format sel sudah dikunci sebagai Teks agar angka 0 di depan tetap aman.',
+    },
+    {
+      Kolom: 'Cara Edit Massal',
+      Keterangan: 'Ubah kolom yang diperlukan langsung pada baris anggota. Baris yang tidak diubah boleh dibiarkan atau dihapus dari file Excel agar lebih ringkas, lalu unggah kembali di menu Impor / Update Excel.',
+    },
+    {
+      Kolom: 'Jabatan Struktural',
+      Keterangan: 'None, Ketua PHMJ, Waket PHMJ, Sekretaris PHMJ, Wasek PHMJ, Bendahara PHMJ, Bendahara Barang PHMJ',
+    },
+    {
+      Kolom: 'Jabatan Pelayan & Pengurus Wadah',
+      Keterangan: 'Pelayan: None, Penatua, Syamas. Pengurus Wadah: None, Ketua, Sekretaris, Bendahara, Anggota',
+    },
+    {
+      Kolom: 'Disabilitas & Status Mutasi',
+      Keterangan: 'Disabilitas: Tidak, Fisik, Netra, Rungu, Mental, Lainnya. Status Mutasi: Normal, Akan Mutasi, Sudah Mutasi',
+    },
+  ];
+
+  const wsData = XLSX.utils.json_to_sheet(rows);
+  forceStringCells(wsData, ['ID Sistem', 'NIK', 'NKK', 'No HP', 'Tanggal Lahir', 'Tgl Baptis', 'Tgl Sidi', 'Tgl Nikah']);
+  const wsGuide = XLSX.utils.json_to_sheet(guideRows);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, wsData, 'Data_Jemaat_Edit');
+  XLSX.utils.book_append_sheet(wb, wsGuide, 'Panduan_Update_Massal');
+  XLSX.writeFile(wb, `Data_Edit_Massal_Jemaat_GPI_Getsemani_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
 function normalizeImportedDate(val: unknown): string {
@@ -445,7 +549,11 @@ function normalizeImportedDate(val: unknown): string {
 export interface ParsedImportRow {
   rowIndex: number;
   data: Omit<Jemaat, 'id'>;
+  targetId?: string;
+  isExistingMatch: boolean;
+  isDuplicateInFile: boolean;
   isDuplicateNik: boolean;
+  matchedExistingName?: string;
   warnings: string[];
   error?: string;
 }
@@ -472,42 +580,64 @@ export async function parseJemaatImportFile(
       return { rows: [], fatalError: 'Tidak ditemukan baris data di dalam file yang diunggah.' };
     }
 
-    const existingNikSet = new Set(existingJemaat.map((j) => j.nik.trim()));
-    const seenInFileSet = new Set<string>();
+    const existingById = new Map(existingJemaat.map((j) => [j.id.trim(), j]));
+    const existingByNik = new Map(existingJemaat.map((j) => [j.nik.trim(), j]));
+    const seenInFileIds = new Set<string>();
+    const seenInFileNiks = new Set<string>();
     const tempListForNkk: Jemaat[] = [...existingJemaat];
 
-    const getVal = (obj: Record<string, unknown>, keys: string[]): string => {
+    const findMatchingKey = (obj: Record<string, unknown>, keys: string[]): string | undefined => {
       const normalizedKeys = Object.keys(obj);
       for (const k of keys) {
-        if (obj[k] !== undefined && obj[k] !== '') return String(obj[k]).replace(/^'/, '').trim();
+        if (k in obj) return k;
         const foundKey = normalizedKeys.find(
           (nk) => nk.toLowerCase().replace(/[^a-z0-9]/g, '') === k.toLowerCase().replace(/[^a-z0-9]/g, '')
         );
-        if (foundKey && obj[foundKey] !== undefined && obj[foundKey] !== '') {
-          return String(obj[foundKey]).replace(/^'/, '').trim();
-        }
+        if (foundKey) return foundKey;
       }
-      return '';
+      return undefined;
+    };
+
+    const getVal = (obj: Record<string, unknown>, keys: string[]): string => {
+      const matchedKey = findMatchingKey(obj, keys);
+      if (!matchedKey) return '';
+      const v = obj[matchedKey];
+      if (v === undefined || v === null || v === '') return '';
+      return String(v).replace(/^'/, '').trim();
+    };
+
+    const hasCol = (obj: Record<string, unknown>, keys: string[]): boolean => {
+      return Boolean(findMatchingKey(obj, keys));
     };
 
     const rows: ParsedImportRow[] = rawJson.map((raw, idx) => {
       const rowNum = idx + 2; // Excel row index (row 1 is header)
       const warnings: string[] = [];
 
+      const rawId = getVal(raw, ['ID Sistem', 'ID_Sistem', 'ID', 'id']);
       const rawNik = getVal(raw, ['NIK', 'nik']).replace(/\D/g, '');
-      const nama = getVal(raw, ['Nama Lengkap', 'Nama', 'nama']);
-      const rawJk = getVal(raw, ['Jenis Kelamin', 'JK', 'jenisKelamin']).toLowerCase();
-      const jenisKelamin: JenisKelamin =
-        rawJk.startsWith('p') || rawJk.includes('wanita') ? 'Perempuan' : 'Laki-laki';
+      const matchedById = rawId ? existingById.get(rawId) : undefined;
+      const matchedByNik = rawNik ? existingByNik.get(rawNik) : undefined;
+      const matchedRecord = matchedById || matchedByNik;
 
-      const tempatLahir = getVal(raw, ['Tempat Lahir', 'tempatLahir']) || 'Sorong';
+      const nama = getVal(raw, ['Nama Lengkap', 'Nama', 'nama']) || matchedRecord?.nama || '';
+      const rawJk = getVal(raw, ['Jenis Kelamin', 'JK', 'jenisKelamin']).toLowerCase();
+      const jenisKelamin: JenisKelamin = rawJk
+        ? rawJk.startsWith('p') || rawJk.includes('wanita')
+          ? 'Perempuan'
+          : 'Laki-laki'
+        : matchedRecord?.jenisKelamin || 'Laki-laki';
+
+      const tempatLahir =
+        getVal(raw, ['Tempat Lahir', 'tempatLahir']) || matchedRecord?.tempatLahir || 'Sorong';
 
       // Extract raw birthdate cell (might be number for Excel date)
       const birthKey = Object.keys(raw).find((k) =>
         ['tanggallahir', 'tgllahir', 'birthdate'].includes(k.toLowerCase().replace(/[^a-z0-9]/g, ''))
       );
-      const tanggalLahir = normalizeImportedDate(birthKey ? raw[birthKey] : '') || '1990-01-01';
-      if (!birthKey || !normalizeImportedDate(raw[birthKey])) {
+      const parsedBirthDate = normalizeImportedDate(birthKey ? raw[birthKey] : '');
+      const tanggalLahir = parsedBirthDate || matchedRecord?.tanggalLahir || '1990-01-01';
+      if (!parsedBirthDate && !matchedRecord?.tanggalLahir) {
         warnings.push('Tanggal lahir kosong/tidak standar, diset default 1990-01-01');
       }
       const umur = calculateAge(tanggalLahir);
@@ -515,14 +645,16 @@ export async function parseJemaatImportFile(
       const rawGol = getVal(raw, ['Gol Darah', 'Golongan Darah', 'golonganDarah']).toUpperCase();
       const golonganDarah: GolonganDarah = (['A', 'B', 'AB', 'O', '-'].includes(rawGol)
         ? rawGol
-        : '-') as GolonganDarah;
+        : matchedRecord?.golonganDarah || '-') as GolonganDarah;
 
       const validPendidikan: Pendidikan[] = [
         'Tidak sekolah', 'SD', 'SMP', 'SMA', 'D1', 'D2', 'D3', 'D4', 'S1', 'S2', 'S3',
       ];
       const rawPend = getVal(raw, ['Pendidikan', 'pendidikan']);
       const pendidikan: Pendidikan =
-        validPendidikan.find((p) => p.toLowerCase() === rawPend.toLowerCase()) || 'SMA';
+        validPendidikan.find((p) => p.toLowerCase() === rawPend.toLowerCase()) ||
+        matchedRecord?.pendidikan ||
+        'SMA';
 
       const validPekerjaan: PekerjaanUtama[] = [
         'ASN', 'TNI', 'POLRI', 'Karyawan Swasta', 'Karyawan BUMN/BUMD', 'Wirausaha',
@@ -530,32 +662,79 @@ export async function parseJemaatImportFile(
         'Pelajar', 'Ibu Rumah Tangga', 'Pensiunan', 'Pendeta/Pelayan Firman', 'Lain-lain',
       ];
       const rawPek = getVal(raw, ['Pekerjaan', 'pekerjaan']);
-      const matchedPek = validPekerjaan.find((p) => p.toLowerCase() === rawPek.toLowerCase());
-      const pekerjaan: PekerjaanUtama = matchedPek || (rawPek ? 'Lain-lain' : 'Karyawan Swasta');
-      const pekerjaanLainnya = !matchedPek && rawPek ? rawPek : undefined;
+      const matchedPek = rawPek
+        ? validPekerjaan.find((p) => p.toLowerCase() === rawPek.toLowerCase())
+        : undefined;
+      const pekerjaan: PekerjaanUtama = rawPek
+        ? matchedPek || 'Lain-lain'
+        : matchedRecord?.pekerjaan || 'Karyawan Swasta';
+      const pekerjaanLainnya = rawPek
+        ? !matchedPek
+          ? rawPek
+          : undefined
+        : matchedRecord?.pekerjaanLainnya;
+
+      const validDisabilitas: Jemaat['disabilitas'][] = [
+        'Tidak', 'Fisik', 'Netra', 'Rungu', 'Mental', 'Lainnya',
+      ];
+      const rawDis = getVal(raw, ['Disabilitas', 'disabilitas']);
+      const disabilitas: Jemaat['disabilitas'] = rawDis
+        ? validDisabilitas.find((d) => d.toLowerCase() === rawDis.toLowerCase()) ||
+          matchedRecord?.disabilitas ||
+          'Tidak'
+        : matchedRecord?.disabilitas || 'Tidak';
+      const disabilitasDetail = hasCol(raw, ['Detail Disabilitas', 'disabilitasDetail'])
+        ? getVal(raw, ['Detail Disabilitas', 'disabilitasDetail']) || undefined
+        : matchedRecord?.disabilitasDetail;
 
       const rawSosial = getVal(raw, ['Status Sosial', 'statusSosial']);
       const validSosial: StatusSosial[] = ['Umum', 'Duda', 'Janda', 'Yatim', 'Piatu', 'Yatim Piatu'];
       const statusSosial: StatusSosial =
-        validSosial.find((s) => s.toLowerCase() === rawSosial.toLowerCase()) || 'Umum';
+        validSosial.find((s) => s.toLowerCase() === rawSosial.toLowerCase()) ||
+        matchedRecord?.statusSosial ||
+        'Umum';
 
       const rawHub = getVal(raw, ['Hubungan Keluarga', 'hubunganKeluarga']);
       const validHub: HubunganKeluarga[] = ['Kepala Keluarga', 'Pasangan', 'Anak', 'Orang Tua', 'Saudara'];
       const hubunganKeluarga: HubunganKeluarga =
-        validHub.find((h) => h.toLowerCase() === rawHub.toLowerCase()) || 'Kepala Keluarga';
+        validHub.find((h) => h.toLowerCase() === rawHub.toLowerCase()) ||
+        matchedRecord?.hubunganKeluarga ||
+        'Kepala Keluarga';
 
       const rawStatus = getVal(raw, ['Status Keanggotaan', 'Status Anggota', 'statusKeanggotaan']);
       const validStatus: StatusKeanggotaan[] = ['Jemaat Tetap', 'Simpatisan', 'Dinonaktifkan'];
       const statusKeanggotaan: StatusKeanggotaan =
-        validStatus.find((s) => s.toLowerCase() === rawStatus.toLowerCase()) || 'Jemaat Tetap';
+        validStatus.find((s) => s.toLowerCase() === rawStatus.toLowerCase()) ||
+        matchedRecord?.statusKeanggotaan ||
+        'Jemaat Tetap';
+
+      const rawMutasi = getVal(raw, ['Status Mutasi', 'statusMutasi']);
+      const validMutasi: StatusMutasi[] = ['Normal', 'Akan Mutasi', 'Sudah Mutasi'];
+      const statusMutasi: StatusMutasi =
+        validMutasi.find((m) => m.toLowerCase() === rawMutasi.toLowerCase()) ||
+        (hasCol(raw, ['Status Mutasi', 'statusMutasi'])
+          ? statusKeanggotaan === 'Dinonaktifkan'
+            ? 'Sudah Mutasi'
+            : 'Normal'
+          : matchedRecord?.statusMutasi ||
+            (statusKeanggotaan === 'Dinonaktifkan' ? 'Sudah Mutasi' : 'Normal'));
+
+      const rencanaMutasiDetail = hasCol(raw, ['Rencana Mutasi', 'rencanaMutasiDetail'])
+        ? getVal(raw, ['Rencana Mutasi', 'rencanaMutasiDetail']) || undefined
+        : matchedRecord?.rencanaMutasiDetail;
 
       const rawSektor = getVal(raw, ['Sektor', 'sektor']).toLowerCase();
-      const sektor: SektorName = rawSektor.includes('petra') ? 'Petra' : 'Filadelfia';
+      const sektor: SektorName = rawSektor
+        ? rawSektor.includes('petra')
+          ? 'Petra'
+          : 'Filadelfia'
+        : matchedRecord?.sektor || 'Filadelfia';
 
       const rawUnit = getVal(raw, ['Unit', 'unit']);
       const allowedUnits = UNIT_OPTIONS[sektor];
       const unit: UnitName =
-        allowedUnits.find((u) => u.toLowerCase() === rawUnit.toLowerCase()) || allowedUnits[0];
+        allowedUnits.find((u) => u.toLowerCase() === rawUnit.toLowerCase()) ||
+        (matchedRecord && allowedUnits.includes(matchedRecord.unit) ? matchedRecord.unit : allowedUnits[0]);
 
       const rawTglBaptisKey = Object.keys(raw).find((k) =>
         k.toLowerCase().replace(/[^a-z0-9]/g, '').includes('baptis')
@@ -567,36 +746,94 @@ export async function parseJemaatImportFile(
         k.toLowerCase().replace(/[^a-z0-9]/g, '').includes('nikah')
       );
 
-      const tglBaptis = rawTglBaptisKey ? normalizeImportedDate(raw[rawTglBaptisKey]) : undefined;
-      const tglSidi = rawTglSidiKey ? normalizeImportedDate(raw[rawTglSidiKey]) : undefined;
-      const tglNikah = rawTglNikahKey ? normalizeImportedDate(raw[rawTglNikahKey]) : undefined;
+      const tglBaptis = rawTglBaptisKey
+        ? normalizeImportedDate(raw[rawTglBaptisKey]) || undefined
+        : matchedRecord?.tglBaptis;
+      const tglSidi = rawTglSidiKey
+        ? normalizeImportedDate(raw[rawTglSidiKey]) || undefined
+        : matchedRecord?.tglSidi;
+      const tglNikah = rawTglNikahKey
+        ? normalizeImportedDate(raw[rawTglNikahKey]) || undefined
+        : matchedRecord?.tglNikah;
 
       const rawWadah = getVal(raw, ['Wadah Kategorial', 'Wadah', 'wadahKategorial']).toUpperCase();
       const validWadah: WadahKategorial[] = ['PAR', 'PP', 'PERPRI', 'PERWATA', 'LANSIA'];
       const wadahKategorial: WadahKategorial =
         (validWadah.find((w) => w === rawWadah) as WadahKategorial) ||
-        determineWadahKategorial(umur, jenisKelamin, !!tglNikah || hubunganKeluarga === 'Pasangan');
+        (matchedRecord && !rawWadah
+          ? matchedRecord.wadahKategorial
+          : determineWadahKategorial(umur, jenisKelamin, !!tglNikah || hubunganKeluarga === 'Pasangan'));
 
-      let nkk = getVal(raw, ['NKK', 'nkk', 'No KK']);
+      const validJabStruk: JabatanStruktural[] = [
+        'None',
+        'Ketua PHMJ',
+        'Waket PHMJ',
+        'Sekretaris PHMJ',
+        'Wasek PHMJ',
+        'Bendahara PHMJ',
+        'Bendahara Barang PHMJ',
+      ];
+      const rawJabStruk = getVal(raw, ['Jabatan Struktural', 'jabatanStruktural']);
+      const jabatanStruktural: JabatanStruktural =
+        validJabStruk.find((j) => j.toLowerCase() === rawJabStruk.toLowerCase()) ||
+        matchedRecord?.jabatanStruktural ||
+        'None';
+
+      const validJabPelayan: JabatanPelayan[] = ['None', 'Penatua', 'Syamas'];
+      const rawJabPelayan = getVal(raw, ['Jabatan Pelayan', 'jabatanPelayan']);
+      const jabatanPelayan: JabatanPelayan =
+        validJabPelayan.find((j) => j.toLowerCase() === rawJabPelayan.toLowerCase()) ||
+        matchedRecord?.jabatanPelayan ||
+        'None';
+
+      const validJabWadah: JabatanWadah[] = ['None', 'Ketua', 'Sekretaris', 'Bendahara', 'Anggota'];
+      const rawJabWadah = getVal(raw, ['Pengurus Wadah', 'pengurusIntiWadah']);
+      const pengurusIntiWadah: JabatanWadah =
+        validJabWadah.find((j) => j.toLowerCase() === rawJabWadah.toLowerCase()) ||
+        matchedRecord?.pengurusIntiWadah ||
+        'None';
+
+      let nkk = getVal(raw, ['NKK', 'nkk', 'No KK']) || matchedRecord?.nkk || '';
       if (!nkk) {
         nkk = generateNKK(sektor, unit, tanggalLahir, jenisKelamin, tempListForNkk);
         warnings.push('NKK dibuat otomatis');
       }
 
-      const noHp = getVal(raw, ['No HP', 'HP', 'WhatsApp', 'noHp']);
-      const email = getVal(raw, ['Email', 'email']);
-      const alamat = getVal(raw, ['Alamat', 'alamat']) || `Wilayah Sektor ${sektor} Unit ${unit}, Sorong`;
-      const keterangan = getVal(raw, ['Keterangan', 'keterangan']);
+      const noHp = hasCol(raw, ['No HP', 'HP', 'WhatsApp', 'noHp'])
+        ? getVal(raw, ['No HP', 'HP', 'WhatsApp', 'noHp'])
+        : matchedRecord?.noHp || '';
+      const email = hasCol(raw, ['Email', 'email'])
+        ? getVal(raw, ['Email', 'email'])
+        : matchedRecord?.email || '';
+      const alamat =
+        getVal(raw, ['Alamat', 'alamat']) ||
+        matchedRecord?.alamat ||
+        `Wilayah Sektor ${sektor} Unit ${unit}, Sorong`;
+      const keterangan = hasCol(raw, ['Keterangan', 'keterangan'])
+        ? getVal(raw, ['Keterangan', 'keterangan'])
+        : matchedRecord?.keterangan || '';
 
       let error: string | undefined;
       if (!nama) {
         error = 'Nama Lengkap wajib diisi';
       } else if (!rawNik || rawNik.length !== 16) {
         error = `NIK "${rawNik || '(kosong)'}" harus tepat 16 digit angka`;
+      } else if (matchedById && matchedByNik && matchedById.id !== matchedByNik.id) {
+        error = `NIK ${rawNik} sudah digunakan anggota lain (${matchedByNik.nama})`;
       }
 
-      const isDuplicateNik = existingNikSet.has(rawNik) || seenInFileSet.has(rawNik);
-      if (rawNik) seenInFileSet.add(rawNik);
+      const isExistingMatch = Boolean(matchedRecord);
+      const isDuplicateInFile = Boolean(
+        (matchedRecord && seenInFileIds.has(matchedRecord.id)) ||
+          (rawNik && seenInFileNiks.has(rawNik))
+      );
+
+      if (!error) {
+        if (matchedRecord) seenInFileIds.add(matchedRecord.id);
+        if (rawNik) seenInFileNiks.add(rawNik);
+      }
+
+      const isDuplicateNik = isExistingMatch || isDuplicateInFile;
 
       const data: Omit<Jemaat, 'id'> = {
         nik: rawNik,
@@ -610,34 +847,42 @@ export async function parseJemaatImportFile(
         pendidikan,
         pekerjaan,
         pekerjaanLainnya,
-        disabilitas: 'Tidak',
+        disabilitas,
+        disabilitasDetail,
         statusSosial,
         hubunganKeluarga,
         statusKeanggotaan,
-        statusMutasi: statusKeanggotaan === 'Dinonaktifkan' ? 'Sudah Mutasi' : 'Normal',
+        statusMutasi,
+        rencanaMutasiDetail,
         sektor,
         unit,
-        tglBaptis: tglBaptis || undefined,
-        tglSidi: tglSidi || undefined,
-        tglNikah: tglNikah || undefined,
-        jabatanStruktural: 'None',
-        jabatanPelayan: 'None',
+        tglBaptis,
+        tglSidi,
+        tglNikah,
+        jabatanStruktural,
+        jabatanPelayan,
         wadahKategorial,
-        pengurusIntiWadah: 'None',
+        pengurusIntiWadah,
         noHp,
         email,
         alamat,
         keterangan,
+        fotoUrl: matchedRecord?.fotoUrl,
+        createdAt: matchedRecord?.createdAt,
       };
 
-      if (!error && !isDuplicateNik) {
+      if (!error && !isExistingMatch && !isDuplicateInFile) {
         tempListForNkk.push({ ...data, id: `tmp-${idx}` });
       }
 
       return {
         rowIndex: rowNum,
         data,
+        targetId: matchedRecord?.id,
+        isExistingMatch,
+        isDuplicateInFile,
         isDuplicateNik,
+        matchedExistingName: matchedRecord?.nama,
         warnings,
         error,
       };

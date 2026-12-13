@@ -346,7 +346,7 @@ export const SuratResmiModal: React.FC<SuratResmiModalProps> = ({
                   <p className="font-bold text-slate-900">Ketua PHMJ Getsemani</p>
                 </div>
                 <div className="font-bold underline uppercase">
-                  {ketuaPhmj ? ketuaPhmj.nama : 'Pdt. Marthen Wanma, S.Th'}
+                  {ketuaPhmj ? ketuaPhmj.nama : '........................................'}
                 </div>
               </div>
 
@@ -356,7 +356,7 @@ export const SuratResmiModal: React.FC<SuratResmiModalProps> = ({
                   <p className="font-bold text-slate-900">Sekretaris PHMJ Getsemani</p>
                 </div>
                 <div className="font-bold underline uppercase">
-                  {sekretarisPhmj ? sekretarisPhmj.nama : 'Pnt. Yan Kambuaya, S.Sos'}
+                  {sekretarisPhmj ? sekretarisPhmj.nama : '........................................'}
                 </div>
               </div>
             </div>
