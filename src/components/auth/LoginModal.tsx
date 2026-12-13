@@ -8,18 +8,25 @@ export const LoginModal: React.FC = () => {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   if (currentUser) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const ok = login(username, password);
-    if (!ok) {
-      setLoginError(
-        'Username atau kata sandi tidak cocok di browser ini. Periksa huruf besar/kecil kata sandi, atau jika akun baru diubah di perangkat/alamat lain, masuk sebagai superadmin lalu Tarik Data dari Google Sheets.'
-      );
-    } else {
-      setLoginError(null);
+    if (isSubmitting) return;
+    setIsSubmitting(true);
+    try {
+      const ok = await login(username, password);
+      if (!ok) {
+        setLoginError(
+          'Username atau kata sandi tidak cocok. Pastikan penulisan username dan huruf besar/kecil kata sandi sudah benar.'
+        );
+      } else {
+        setLoginError(null);
+      }
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -104,10 +111,11 @@ export const LoginModal: React.FC = () => {
 
             <button
               type="submit"
-              className="w-full py-2.5 text-xs font-bold text-zinc-950 bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-500 hover:brightness-105 rounded-xl shadow-md shadow-amber-500/20 transition-all flex items-center justify-center gap-2 cursor-pointer"
+              disabled={isSubmitting}
+              className="w-full py-2.5 text-xs font-bold text-zinc-950 bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-500 hover:brightness-105 disabled:opacity-60 rounded-xl shadow-md shadow-amber-500/20 transition-all flex items-center justify-center gap-2 cursor-pointer"
             >
               <Lock className="w-4 h-4" />
-              <span>Masuk ke Database Gereja</span>
+              <span>{isSubmitting ? 'Memverifikasi...' : 'Masuk ke Database Gereja'}</span>
             </button>
           </form>
 

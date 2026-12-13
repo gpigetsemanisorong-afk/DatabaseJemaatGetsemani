@@ -21,6 +21,19 @@ import {
   AppDatabase,
 } from '../services/api';
 import {
+  checkServerAvailable,
+  serverLogin,
+  serverSwitchUser,
+  fetchServerDb,
+  saveServerDbSlices,
+  serverCreateUser,
+  serverUpdateUser,
+  serverDeleteUser,
+  getServerToken,
+  setServerToken,
+} from '../services/serverApi';
+import { INITIAL_USERS } from '../services/seedData';
+import {
   initGoogleSheetsAuth,
   signInWithGoogleSheets,
   signOutGoogleSheets,
@@ -92,7 +105,8 @@ interface AppContextType {
   toasts: ToastMessage[];
   addToast: (type: 'success' | 'error' | 'info' | 'warning', title: string, message: string) => void;
   removeToast: (id: string) => void;
-  login: (username: string, password?: string) => boolean;
+  login: (username: string, password?: string) => Promise<boolean>;
+  switchUserAccount: (targetUserId: string) => Promise<boolean>;
   logout: (isAuto?: boolean) => void;
   idleTimeoutMinutes: number;
   setIdleTimeoutMinutes: (mins: number) => void;
@@ -377,7 +391,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       return updated;
     });
 
-    // Quietly push Audit Log to Google Sheets (non-blocking)
+    // Quietly push Audit Log to shared server & Google Sheets (non-blocking)
+    if (getServerToken()) {
+      setAuditLogs((latest) => {
+        saveServerDbSlices({ auditLogs: latest }).catch(() => {});
+        return latest;
+      });
+    }
     postActionToAppsScript('ADD', 'Audit_Logs', newLog as unknown as Record<string, unknown>).catch(() => {});
   };
 
@@ -385,7 +405,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [selectedJemaatForKtp, setSelectedJemaatForKtp] = useState<Jemaat | null>(null);
   const [globalSearchQuery, setGlobalSearchQuery] = useState<string>('');
 
-  // Load database on mount & quietly try syncing from Google Sheets
+  // Load database on mount & check if shared server API is active
   useEffect(() => {
     const db = loadDatabase();
     setUsers(db.users);
@@ -396,20 +416,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setDiakonia(db.diakonia || []);
     setLastSync(db.lastSync);
     setIsOnline(db.isOnline);
-
-    // Restore user session if exists, otherwise require user to log in
-    const savedUser = localStorage.getItem(AUTH_USER_KEY);
-    if (savedUser) {
-      try {
-        const parsed = JSON.parse(savedUser);
-        const matched = db.users.find((u) => u.username === parsed.username);
-        setCurrentUser(matched || null);
-      } catch {
-        setCurrentUser(null);
-      }
-    } else {
-      setCurrentUser(null);
-    }
 
     // Listen to Firebase Auth state for Google Sheets in-memory OAuth token
     const unsubscribeGoogleAuth = initGoogleSheetsAuth(
@@ -423,30 +429,54 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
     );
 
-    // Background sync on initial startup only when using legacy Apps Script (skip if Direct Google Sheets is configured)
-    const savedSheetId = localStorage.getItem(GSHEET_ID_KEY);
-    if (!savedSheetId) {
-      syncWithGoogleSheets({ ...db, auditLogs }).then((res) => {
-        if (res.updatedDb) {
-          setUsers(res.updatedDb.users);
-          setJemaat(res.updatedDb.jemaat);
-          setKunjungan(res.updatedDb.kunjungan);
-          setInventaris(res.updatedDb.inventaris);
-          setMutasi(res.updatedDb.mutasi);
-          setDiakonia(res.updatedDb.diakonia || []);
-          if (res.updatedDb.auditLogs) {
-            setAuditLogs(res.updatedDb.auditLogs);
-            try {
-              localStorage.setItem(AUDIT_STORAGE_KEY, JSON.stringify(res.updatedDb.auditLogs));
-            } catch {}
-          }
-          setLastSync(res.updatedDb.lastSync);
-          setIsOnline(res.updatedDb.isOnline);
+    let cancelled = false;
+    checkServerAvailable().then((serverStatus) => {
+      if (cancelled) return;
+      if (serverStatus.available) {
+        // Shared server active: require fresh token sign-in on reload for security & multi-device consistency
+        setCurrentUser(null);
+        return;
+      }
+
+      // Static/local fallback mode: restore user session if exists
+      const savedUser = localStorage.getItem(AUTH_USER_KEY);
+      if (savedUser) {
+        try {
+          const parsed = JSON.parse(savedUser);
+          const matched = db.users.find((u) => u.username === parsed.username);
+          setCurrentUser(matched || null);
+        } catch {
+          setCurrentUser(null);
         }
-      });
-    }
+      } else {
+        setCurrentUser(null);
+      }
+
+      const savedSheetId = localStorage.getItem(GSHEET_ID_KEY);
+      if (!savedSheetId) {
+        syncWithGoogleSheets({ ...db, auditLogs }).then((res) => {
+          if (res.updatedDb) {
+            setUsers(res.updatedDb.users);
+            setJemaat(res.updatedDb.jemaat);
+            setKunjungan(res.updatedDb.kunjungan);
+            setInventaris(res.updatedDb.inventaris);
+            setMutasi(res.updatedDb.mutasi);
+            setDiakonia(res.updatedDb.diakonia || []);
+            if (res.updatedDb.auditLogs) {
+              setAuditLogs(res.updatedDb.auditLogs);
+              try {
+                localStorage.setItem(AUDIT_STORAGE_KEY, JSON.stringify(res.updatedDb.auditLogs));
+              } catch {}
+            }
+            setLastSync(res.updatedDb.lastSync);
+            setIsOnline(res.updatedDb.isOnline);
+          }
+        });
+      }
+    });
 
     return () => {
+      cancelled = true;
       unsubscribeGoogleAuth();
     };
   }, []);
@@ -463,10 +493,99 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setToasts((prev) => prev.filter((t) => t.id !== id));
   };
 
-  const login = (username: string, password?: string): boolean => {
-    const cleanUsername = username.trim().toLowerCase();
+  const applyServerDbToState = (serverDb: {
+    lastSync: string | null;
+    users: User[];
+    jemaat: Jemaat[];
+    kunjungan: KunjunganPastoral[];
+    inventaris: Inventaris[];
+    mutasi: Mutasi[];
+    diakonia: DiakoniaPenyaluran[];
+    auditLogs: AuditLog[];
+  }) => {
+    setUsers(serverDb.users);
+    setJemaat(serverDb.jemaat);
+    setKunjungan(serverDb.kunjungan);
+    setInventaris(serverDb.inventaris);
+    setMutasi(serverDb.mutasi);
+    setDiakonia(serverDb.diakonia || []);
+    setAuditLogs(serverDb.auditLogs || []);
+    setLastSync(serverDb.lastSync);
+    setIsOnline(true);
+    saveLocalDatabase({
+      users: serverDb.users,
+      jemaat: serverDb.jemaat,
+      kunjungan: serverDb.kunjungan,
+      inventaris: serverDb.inventaris,
+      mutasi: serverDb.mutasi,
+      diakonia: serverDb.diakonia || [],
+      lastSync: serverDb.lastSync,
+    });
+    try {
+      localStorage.setItem(AUDIT_STORAGE_KEY, JSON.stringify(serverDb.auditLogs || []));
+    } catch {}
+  };
+
+  const login = async (username: string, password?: string): Promise<boolean> => {
+    const cleanUsername = username.trim();
+    if (!cleanUsername) {
+      addToast('error', 'Login Gagal', 'Username wajib diisi');
+      return false;
+    }
+
+    if (password !== undefined) {
+      const serverRes = await serverLogin(cleanUsername, password);
+      if (serverRes.ok) {
+        setCurrentUser(serverRes.user);
+        const serverDb = await fetchServerDb();
+        if (serverDb) {
+          const localDb = loadDatabase();
+          const hasLocalUsersChanges = localDb.users.some((lu) => {
+            const def = INITIAL_USERS.find((iu) => iu.id === lu.id);
+            return !def || def.username !== lu.username || def.password !== lu.password || def.nama !== lu.nama;
+          });
+          const hasLocalRecords =
+            localDb.jemaat.length > 0 ||
+            localDb.kunjungan.length > 0 ||
+            localDb.inventaris.length > 0 ||
+            localDb.mutasi.length > 0 ||
+            (localDb.diakonia || []).length > 0;
+
+          if (!serverDb.exists && serverRes.user.role === 'Super Admin' && (hasLocalUsersChanges || hasLocalRecords)) {
+            const pushed = await saveServerDbSlices({
+              users: localDb.users,
+              jemaat: localDb.jemaat,
+              kunjungan: localDb.kunjungan,
+              inventaris: localDb.inventaris,
+              mutasi: localDb.mutasi,
+              diakonia: localDb.diakonia || [],
+              auditLogs,
+            });
+            const refreshed = await fetchServerDb();
+            if (refreshed) {
+              applyServerDbToState(refreshed);
+            } else if (pushed.users) {
+              setUsers(pushed.users);
+            }
+          } else {
+            applyServerDbToState(serverDb);
+          }
+        }
+        addToast('success', 'Login Berhasil', `Selamat datang, ${serverRes.user.nama} (${serverRes.user.role})`);
+        addAuditLog('LOGIN', `Berhasil masuk ke sistem sebagai ${serverRes.user.role}`, serverRes.user);
+        return true;
+      }
+
+      if (!serverRes.unavailable) {
+        addToast('error', 'Login Gagal', serverRes.message);
+        return false;
+      }
+    }
+
+    // Static fallback mode (when backend /api is unavailable)
+    const lowerUsername = cleanUsername.toLowerCase();
     const found = users.find((u) => {
-      if (u.username.trim().toLowerCase() !== cleanUsername) return false;
+      if (u.username.trim().toLowerCase() !== lowerUsername) return false;
       if (password === undefined) return true;
       const storedPassword = u.password ?? '';
       return storedPassword === password || storedPassword.trim() === password.trim();
@@ -482,6 +601,23 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return false;
   };
 
+  const switchUserAccount = async (targetUserId: string): Promise<boolean> => {
+    if (getServerToken()) {
+      const res = await serverSwitchUser(targetUserId);
+      if (res.ok) {
+        setCurrentUser(res.user);
+        addToast('success', 'Berhasil Beralih Akun', `Sekarang aktif sebagai ${res.user.nama} (${res.user.role})`);
+        addAuditLog('LOGIN', `Beralih sesi ke akun ${res.user.username} (${res.user.role})`, res.user);
+        return true;
+      }
+      addToast('error', 'Gagal Beralih Akun', res.message);
+      return false;
+    }
+    const target = users.find((u) => u.id === targetUserId);
+    if (!target) return false;
+    return login(target.username, target.password);
+  };
+
   const logout = useCallback((isAuto = false) => {
     if (currentUser) {
       addAuditLog(
@@ -492,6 +628,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         currentUser
       );
     }
+    setServerToken(null);
     setCurrentUser(null);
     setIdleWarningSeconds(null);
     localStorage.removeItem(AUTH_USER_KEY);
@@ -573,10 +710,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Default password detector
   const usersWithDefaultPasswords = users.filter((u) =>
-    DEFAULT_PASSWORDS.includes((u.password || '').trim())
+    typeof u.isDefaultPassword === 'boolean'
+      ? u.isDefaultPassword
+      : DEFAULT_PASSWORDS.includes((u.password || '').trim())
   );
   const isUsingDefaultPassword = currentUser
-    ? DEFAULT_PASSWORDS.includes((currentUser.password || '').trim())
+    ? typeof currentUser.isDefaultPassword === 'boolean'
+      ? currentUser.isDefaultPassword
+      : DEFAULT_PASSWORDS.includes((currentUser.password || '').trim())
     : false;
 
   const setConnectedSpreadsheet = (idOrUrl: string, customTitle?: string) => {
@@ -1104,6 +1245,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setIsOnline(true);
       updatePendingSyncCount('reset');
       setConnectedSpreadsheet(targetPrimaryId, repairRes.title);
+      if (getServerToken()) {
+        await saveServerDbSlices({
+          users: repairRes.mergedDb.users,
+          jemaat: repairRes.mergedDb.jemaat,
+          kunjungan: repairRes.mergedDb.kunjungan,
+          inventaris: repairRes.mergedDb.inventaris,
+          mutasi: repairRes.mergedDb.mutasi,
+          diakonia: repairRes.mergedDb.diakonia || [],
+          auditLogs: repairRes.mergedDb.auditLogs || [],
+        });
+      }
 
       // Refresh sheet diagnostics immediately
       try {
@@ -1253,6 +1405,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           }
           setLastSync(directRes.updatedDb.lastSync);
           setIsOnline(true);
+          if (getServerToken()) {
+            await saveServerDbSlices({
+              users: directRes.updatedDb.users,
+              jemaat: directRes.updatedDb.jemaat,
+              kunjungan: directRes.updatedDb.kunjungan,
+              inventaris: directRes.updatedDb.inventaris,
+              mutasi: directRes.updatedDb.mutasi,
+              diakonia: directRes.updatedDb.diakonia || [],
+              auditLogs: directRes.updatedDb.auditLogs || [],
+            });
+          }
           addToast(directRes.success ? 'success' : 'warning', 'Sinkronisasi Google Sheets', directRes.message);
           return;
         } catch (err: unknown) {
@@ -1488,6 +1651,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setAuditLogs([]);
       setLastSync(db.lastSync);
       updatePendingSyncCount('reset');
+      if (getServerToken()) {
+        await saveServerDbSlices({ reset: true });
+      }
       addToast('success', 'Reset Berhasil', res.message);
       setIsLoading(false);
       return true;
@@ -1527,6 +1693,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       diakonia: newDiakonia,
       lastSync: new Date().toISOString(),
     });
+    if (getServerToken()) {
+      saveServerDbSlices({
+        users: newUsers,
+        jemaat: newJemaat,
+        kunjungan: newKunjungan,
+        inventaris: newInventaris,
+        mutasi: newMutasi,
+        diakonia: newDiakonia,
+      }).catch(() => {});
+    }
     updatePendingSyncCount(1);
 
     addToast(
@@ -1557,6 +1733,24 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       addToast('error', 'Username Sudah Ada', `Username "${data.username}" sudah digunakan.`);
       return false;
     }
+
+    if (getServerToken()) {
+      const sRes = await serverCreateUser(data);
+      if (!sRes.ok || !sRes.users || !sRes.user) {
+        addToast('error', 'Gagal Menambah User', sRes.error || 'Terjadi kesalahan di server.');
+        return false;
+      }
+      setUsers(sRes.users);
+      saveLocalDatabase({ users: sRes.users });
+      if (connectedSpreadsheetId) updatePendingSyncCount(1);
+      addToast(
+        'success',
+        'Akun User Disimpan ke Server',
+        `Akun "${sRes.user.username}" sudah aktif dan dapat langsung dipakai login dari perangkat lain.`
+      );
+      return true;
+    }
+
     const newId = `USR-0${users.length + 1}`;
     const newRecord: User = { ...data, id: newId };
     const updated = [...users, newRecord];
@@ -1586,6 +1780,28 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       addToast('error', 'Akses Ditolak', 'Hanya Super Admin yang dapat mengubah akun user.');
       return false;
     }
+
+    if (getServerToken()) {
+      const sRes = await serverUpdateUser(id, data);
+      if (!sRes.ok || !sRes.users) {
+        addToast('error', 'Gagal Memperbarui User', sRes.error || 'Terjadi kesalahan di server.');
+        return false;
+      }
+      setUsers(sRes.users);
+      saveLocalDatabase({ users: sRes.users });
+      const updatedCurrent = sRes.users.find((u) => u.id === id);
+      if (currentUser?.id === id && updatedCurrent) {
+        setCurrentUser(updatedCurrent);
+      }
+      if (connectedSpreadsheetId) updatePendingSyncCount(1);
+      addToast(
+        'success',
+        'Akun User Diperbarui di Server',
+        `Akun "${updatedCurrent?.username || ''}" diperbarui dan langsung berlaku di semua perangkat (PC, Tablet, HP).`
+      );
+      return true;
+    }
+
     const updated = users.map((u) => (u.id === id ? { ...u, ...data } : u));
     setUsers(updated);
     saveLocalDatabase({ users: updated });
@@ -1627,6 +1843,20 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       addToast('error', 'Tidak Diizinkan', 'Tidak dapat menghapus akun yang sedang aktif login.');
       return false;
     }
+
+    if (getServerToken()) {
+      const sRes = await serverDeleteUser(id);
+      if (!sRes.ok || !sRes.users) {
+        addToast('error', 'Gagal Menghapus User', sRes.error || 'Terjadi kesalahan di server.');
+        return false;
+      }
+      setUsers(sRes.users);
+      saveLocalDatabase({ users: sRes.users });
+      if (connectedSpreadsheetId) updatePendingSyncCount(1);
+      addToast('info', 'User Dihapus', `Akun "${target?.username}" telah dihapus dari server.`);
+      return true;
+    }
+
     const updated = users.filter((u) => u.id !== id);
     setUsers(updated);
     saveLocalDatabase({ users: updated });
@@ -1656,9 +1886,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const updated = [newRecord, ...jemaat];
     setJemaat(updated);
     saveLocalDatabase({ jemaat: updated });
+    if (getServerToken()) {
+      await saveServerDbSlices({ jemaat: updated });
+    }
     const remoteRes = await postActionToAppsScript('ADD', 'Jemaat', newRecord);
     if (remoteRes.success) {
-      addToast('success', 'Data Disimpan & Tersinkron', `Anggota ${newRecord.nama} berhasil disimpan ke sheet Jemaat.`);
+      addToast('success', 'Data Disimpan & Tersinkron', `Anggota ${newRecord.nama} berhasil disimpan.`);
+    } else if (getServerToken()) {
+      updatePendingSyncCount(1);
+      addToast('success', 'Data Disimpan di Server', `Anggota ${newRecord.nama} tersimpan di server gereja.`);
     } else {
       updatePendingSyncCount(1);
       addToast('warning', 'Disimpan Lokal (Periksa Sheet Jemaat)', `${newRecord.nama} tersimpan di aplikasi, namun Google Sheet merespon: ${remoteRes.message}`);
@@ -1677,10 +1913,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     );
     setJemaat(updated);
     saveLocalDatabase({ jemaat: updated });
+    if (getServerToken()) {
+      await saveServerDbSlices({ jemaat: updated });
+    }
     const updatedTarget = updated.find((j) => j.id === id);
     const remoteRes = await postActionToAppsScript('UPDATE', 'Jemaat', updatedTarget);
     if (remoteRes.success) {
-      addToast('success', 'Data Diperbarui', 'Perubahan biodata jemaat berhasil disimpan ke Google Sheets.');
+      addToast('success', 'Data Diperbarui', 'Perubahan biodata jemaat berhasil disimpan.');
+    } else if (getServerToken()) {
+      updatePendingSyncCount(1);
+      addToast('success', 'Data Diperbarui di Server', 'Perubahan biodata tersimpan di server gereja.');
     } else {
       updatePendingSyncCount(1);
       addToast('success', 'Data Diperbarui Lokal', 'Perubahan biodata disimpan di aplikasi.');
@@ -1698,6 +1940,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const updated = jemaat.filter((j) => j.id !== id);
     setJemaat(updated);
     saveLocalDatabase({ jemaat: updated });
+    if (getServerToken()) {
+      await saveServerDbSlices({ jemaat: updated });
+    }
     await postActionToAppsScript('DELETE', 'Jemaat', { id, ID: id, nik: target?.nik, NIK: target?.nik });
     addToast('info', 'Data Dihapus', `Data jemaat ${target?.nama || ''} telah dihapus.`);
     addAuditLog('HAPUS_JEMAAT', `Menghapus data jemaat: ${target?.nama || id} (NIK: ${target?.nik})`);
@@ -1783,6 +2028,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const nextJemaat = [...toAdd, ...updatedExistingList];
     setJemaat(nextJemaat);
     saveLocalDatabase({ jemaat: nextJemaat });
+    if (getServerToken()) {
+      await saveServerDbSlices({ jemaat: nextJemaat });
+    }
 
     const summaryParts: string[] = [];
     if (toAdd.length > 0) summaryParts.push(`${toAdd.length} baru ditambahkan`);
@@ -1831,6 +2079,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const updated = [newRecord, ...kunjungan];
     setKunjungan(updated);
     saveLocalDatabase({ kunjungan: updated });
+    if (getServerToken()) await saveServerDbSlices({ kunjungan: updated });
     postActionToAppsScript('ADD', 'Kunjungan_Pastoral', newRecord);
     addToast('success', 'Kunjungan Dicatat', `Jurnal kunjungan ke ${newRecord.keluargaTujuan} berhasil dicatat.`);
     addAuditLog('TAMBAH_KUNJUNGAN', `Mencatat jurnal kunjungan pastoral ke keluarga ${newRecord.keluargaTujuan} (Sektor ${newRecord.sektor})`);
@@ -1841,6 +2090,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const updated = kunjungan.map((k) => (k.id === id ? { ...k, ...data } : k));
     setKunjungan(updated);
     saveLocalDatabase({ kunjungan: updated });
+    if (getServerToken()) await saveServerDbSlices({ kunjungan: updated });
     const target = updated.find((k) => k.id === id);
     postActionToAppsScript('UPDATE', 'Kunjungan_Pastoral', target);
     addToast('success', 'Kunjungan Diperbarui', 'Jurnal kunjungan pastoral berhasil diperbarui.');
@@ -1855,6 +2105,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const updated = kunjungan.filter((k) => k.id !== id);
     setKunjungan(updated);
     saveLocalDatabase({ kunjungan: updated });
+    if (getServerToken()) await saveServerDbSlices({ kunjungan: updated });
     postActionToAppsScript('DELETE', 'Kunjungan_Pastoral', { id });
     addToast('info', 'Jurnal Dihapus', 'Catatan kunjungan pastoral telah dihapus.');
     return true;
@@ -1875,6 +2126,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const updated = [newRecord, ...inventaris];
     setInventaris(updated);
     saveLocalDatabase({ inventaris: updated });
+    if (getServerToken()) await saveServerDbSlices({ inventaris: updated });
     postActionToAppsScript('ADD', 'Inventaris', newRecord);
     addToast('success', 'Inventaris Disimpan', `Barang ${newRecord.namaBarang} berhasil dicatat.`);
     return true;
@@ -1888,6 +2140,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const updated = inventaris.map((item) => (item.id === id ? { ...item, ...data } : item));
     setInventaris(updated);
     saveLocalDatabase({ inventaris: updated });
+    if (getServerToken()) await saveServerDbSlices({ inventaris: updated });
     const target = updated.find((item) => item.id === id);
     postActionToAppsScript('UPDATE', 'Inventaris', target);
     addToast('success', 'Inventaris Diperbarui', 'Data barang inventaris berhasil diupdate.');
@@ -1903,6 +2156,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const updated = inventaris.filter((item) => item.id !== id);
     setInventaris(updated);
     saveLocalDatabase({ inventaris: updated });
+    if (getServerToken()) await saveServerDbSlices({ inventaris: updated });
     postActionToAppsScript('DELETE', 'Inventaris', { id, kodeBarang: target?.kodeBarang });
     addToast('info', 'Inventaris Dihapus', `Barang ${target?.namaBarang || ''} telah dihapus.`);
     return true;
@@ -1958,6 +2212,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const updatedMutasi = [newRecord, ...mutasi];
     setMutasi(updatedMutasi);
     saveLocalDatabase({ mutasi: updatedMutasi });
+    if (getServerToken()) {
+      await saveServerDbSlices({
+        ...(targetJemaatIndex !== -1 ? { jemaat: updatedJemaatList } : {}),
+        mutasi: updatedMutasi,
+      });
+    }
     postActionToAppsScript('ADD', 'Mutasi', newRecord);
 
     addToast('success', 'Mutasi Tercatat', `Mutasi ${newRecord.nama} (${newRecord.jenisMutasi}) berhasil diproses dan status jemaat disesuaikan.`);
@@ -1973,6 +2233,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const updated = mutasi.filter((m) => m.id !== id);
     setMutasi(updated);
     saveLocalDatabase({ mutasi: updated });
+    if (getServerToken()) await saveServerDbSlices({ mutasi: updated });
     postActionToAppsScript('DELETE', 'Mutasi', { id });
     addToast('info', 'Mutasi Dihapus', 'Riwayat mutasi telah dihapus.');
     return true;
@@ -1989,6 +2250,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const updated = [newRecord, ...diakonia];
     setDiakonia(updated);
     saveLocalDatabase({ diakonia: updated });
+    if (getServerToken()) await saveServerDbSlices({ diakonia: updated });
 
     const remoteRes = await postActionToAppsScript('ADD', 'Diakonia_Penyaluran', newRecord);
     if (!remoteRes.success) {
@@ -2016,6 +2278,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const updated = diakonia.filter((d) => d.id !== id);
     setDiakonia(updated);
     saveLocalDatabase({ diakonia: updated });
+    if (getServerToken()) await saveServerDbSlices({ diakonia: updated });
     postActionToAppsScript('DELETE', 'Diakonia_Penyaluran', { id, ID_Penyaluran: id });
     addToast('info', 'Riwayat Diakonia Dihapus', `Catatan bantuan untuk ${target?.namaPenerima || ''} telah dihapus.`);
     return true;
@@ -2048,6 +2311,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         addToast,
         removeToast,
         login,
+        switchUserAccount,
         logout,
         idleTimeoutMinutes,
         setIdleTimeoutMinutes,

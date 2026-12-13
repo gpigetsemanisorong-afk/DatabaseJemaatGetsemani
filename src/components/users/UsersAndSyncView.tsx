@@ -58,7 +58,7 @@ export const UsersAndSyncView: React.FC = () => {
     addUser,
     updateUser,
     deleteUser,
-    login,
+    switchUserAccount,
     syncData,
     pushToGoogleSheets,
     sheetHealth,
@@ -465,17 +465,25 @@ export const UsersAndSyncView: React.FC = () => {
                         </td>
                         <td className="py-3 px-4 font-mono text-slate-700">
                           <div className="flex items-center gap-1.5">
-                            <span>{visiblePw ? u.password || '-' : '••••••••'}</span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setShowPasswords((prev) => ({ ...prev, [u.id]: !prev[u.id] }))
-                              }
-                              className="p-1 text-slate-400 hover:text-slate-700"
-                              title="Tampilkan/Sembunyikan Password"
-                            >
-                              {visiblePw ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                            </button>
+                            <span>
+                              {u.password
+                                ? visiblePw
+                                  ? u.password
+                                  : '••••••••'
+                                : '•••••••• (Terenkripsi)'}
+                            </span>
+                            {u.password && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setShowPasswords((prev) => ({ ...prev, [u.id]: !prev[u.id] }))
+                                }
+                                className="p-1 text-slate-400 hover:text-slate-700"
+                                title="Tampilkan/Sembunyikan Password"
+                              >
+                                {visiblePw ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                              </button>
+                            )}
                           </div>
                         </td>
                         <td className="py-3 px-4 font-semibold text-slate-900">{u.nama}</td>
@@ -488,9 +496,9 @@ export const UsersAndSyncView: React.FC = () => {
                         <td className="py-3 px-4 text-slate-600 max-w-xs">{u.jabatan}</td>
                         <td className="py-3 px-4 text-right">
                           <div className="inline-flex items-center gap-1">
-                            {!isCurrent && (
+                            {!isCurrent && canManageUsers && (
                               <button
-                                onClick={() => login(u.username, u.password)}
+                                onClick={() => switchUserAccount(u.id)}
                                 className="px-2 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700"
                                 title="Masuk sebagai akun ini"
                               >

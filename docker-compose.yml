@@ -9,6 +9,12 @@ services:
     restart: unless-stopped
     ports:
       - "3080:80"
+    environment:
+      - NODE_ENV=production
+      - PORT=80
+      - DATA_DIR=/app/data
+    volumes:
+      - ./data:/app/data
     x-casaos:
       envs: []
       ports:

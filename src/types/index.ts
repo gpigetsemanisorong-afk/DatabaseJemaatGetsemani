@@ -7,6 +7,7 @@ export interface User {
   nama: string;
   role: UserRole;
   jabatan?: string;
+  isDefaultPassword?: boolean;
 }
 
 export type JenisKelamin = 'Laki-laki' | 'Perempuan';
