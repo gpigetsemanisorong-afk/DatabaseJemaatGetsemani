@@ -65,8 +65,7 @@ export function generateNKK(
   const sektorCode = SEKTOR_CODES[sektor] || '01';
   const unitCode = UNIT_CODES[unit] || '01';
 
-  // Format birthdate to DDMMYYYY
-  let birthDateCode = '01011990';
+  let birthDateCode = '0101' + new Date().getFullYear();
   if (tanggalLahir) {
     const parts = tanggalLahir.split('-');
     if (parts.length === 3) {
