@@ -650,27 +650,29 @@ export async function parseJemaatImportFile(
         : matchedRecord?.golonganDarah || '-') as GolonganDarah;
 
       const validPendidikan: Pendidikan[] = [
-        'Tidak sekolah', 'SD', 'SMP', 'SMA', 'D1', 'D2', 'D3', 'D4', 'S1', 'S2', 'S3',
+        '-', 'Tidak sekolah', 'SD', 'SMP', 'SMA', 'D1', 'D2', 'D3', 'D4', 'S1', 'S2', 'S3',
       ];
       const rawPend = getVal(raw, ['Pendidikan', 'pendidikan']);
+      const normalizedPend = rawPend.toLowerCase().includes('belum tahu') ? '-' : rawPend;
       const pendidikan: Pendidikan =
-        validPendidikan.find((p) => p.toLowerCase() === rawPend.toLowerCase()) ||
+        validPendidikan.find((p) => p.toLowerCase() === normalizedPend.toLowerCase()) ||
         matchedRecord?.pendidikan ||
-        'SMA';
+        '-';
 
       const validPekerjaan: PekerjaanUtama[] = [
-        'ASN', 'TNI', 'POLRI', 'Karyawan Swasta', 'Karyawan BUMN/BUMD', 'Wirausaha',
+        '-', 'ASN', 'TNI', 'POLRI', 'Karyawan Swasta', 'Karyawan BUMN/BUMD', 'Wirausaha',
         'Petani', 'Peternak', 'Nelayan', 'Tukang/Buruh', 'Driver', 'Mahasiswa',
         'Pelajar', 'Ibu Rumah Tangga', 'Pensiunan', 'Pendeta/Pelayan Firman', 'Lain-lain',
       ];
       const rawPek = getVal(raw, ['Pekerjaan', 'pekerjaan']);
-      const matchedPek = rawPek
-        ? validPekerjaan.find((p) => p.toLowerCase() === rawPek.toLowerCase())
+      const normalizedPek = rawPek.toLowerCase().includes('belum tahu') ? '-' : rawPek;
+      const matchedPek = normalizedPek
+        ? validPekerjaan.find((p) => p.toLowerCase() === normalizedPek.toLowerCase())
         : undefined;
-      const pekerjaan: PekerjaanUtama = rawPek
+      const pekerjaan: PekerjaanUtama = normalizedPek
         ? matchedPek || 'Lain-lain'
-        : matchedRecord?.pekerjaan || 'Karyawan Swasta';
-      const pekerjaanLainnya = rawPek
+        : matchedRecord?.pekerjaan || '-';
+      const pekerjaanLainnya = normalizedPek
         ? !matchedPek
           ? rawPek
           : undefined

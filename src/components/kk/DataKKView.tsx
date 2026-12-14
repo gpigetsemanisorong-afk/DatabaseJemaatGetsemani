@@ -15,6 +15,32 @@ import {
   Building,
 } from 'lucide-react';
 
+const FAMILY_ROLE_ORDER: Record<Jemaat['hubunganKeluarga'], number> = {
+  'Kepala Keluarga': 1,
+  Pasangan: 2,
+  Anak: 3,
+  Saudara: 4,
+  'Orang Tua': 5,
+};
+
+function sortFamilyMembers(members: Jemaat[]): Jemaat[] {
+  return [...members].sort((a, b) => {
+    const rankA = FAMILY_ROLE_ORDER[a.hubunganKeluarga] ?? 99;
+    const rankB = FAMILY_ROLE_ORDER[b.hubunganKeluarga] ?? 99;
+    if (rankA !== rankB) return rankA - rankB;
+
+    const ageDiff = (b.umur || 0) - (a.umur || 0);
+    if (ageDiff !== 0) return ageDiff;
+
+    const birthA = a.tanggalLahir || '9999-12-31';
+    const birthB = b.tanggalLahir || '9999-12-31';
+    const birthDiff = birthA.localeCompare(birthB);
+    if (birthDiff !== 0) return birthDiff;
+
+    return a.nama.localeCompare(b.nama, 'id');
+  });
+}
+
 export const DataKKView: React.FC = () => {
   const { jemaat, selectedNkkForKK, setSelectedNkkForKK, setSelectedJemaatForKtp, setActiveMenu } = useApp();
   const [searchTerm, setSearchTerm] = useState('');
@@ -27,7 +53,7 @@ export const DataKKView: React.FC = () => {
     }
   }, [selectedNkkForKK]);
 
-  // Group jemaat by NKK
+  // Group jemaat by NKK and sort members per official KK order
   const kkGroups = useMemo(() => {
     const map = new Map<string, Jemaat[]>();
     jemaat.forEach((item) => {
@@ -37,7 +63,8 @@ export const DataKKView: React.FC = () => {
       map.set(item.nkk, existing);
     });
 
-    const list = Array.from(map.entries()).map(([nkk, members]) => {
+    const list = Array.from(map.entries()).map(([nkk, rawMembers]) => {
+      const members = sortFamilyMembers(rawMembers);
       const head = members.find((m) => m.hubunganKeluarga === 'Kepala Keluarga') || members[0];
       return {
         nkk,

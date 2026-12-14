@@ -55,8 +55,8 @@ export const JemaatFormModal: React.FC<JemaatFormModalProps> = ({
   const [tanggalLahir, setTanggalLahir] = useState('1990-01-01');
   const [umur, setUmur] = useState(0);
   const [golonganDarah, setGolonganDarah] = useState<GolonganDarah>('-');
-  const [pendidikan, setPendidikan] = useState<Pendidikan>('SMA');
-  const [pekerjaan, setPekerjaan] = useState<PekerjaanUtama>('Karyawan Swasta');
+  const [pendidikan, setPendidikan] = useState<Pendidikan>('-');
+  const [pekerjaan, setPekerjaan] = useState<PekerjaanUtama>('-');
   const [pekerjaanLainnya, setPekerjaanLainnya] = useState('');
   const [disabilitas, setDisabilitas] = useState<'Tidak' | 'Fisik' | 'Netra' | 'Rungu' | 'Mental' | 'Lainnya'>('Tidak');
   const [disabilitasDetail, setDisabilitasDetail] = useState('');
@@ -101,8 +101,8 @@ export const JemaatFormModal: React.FC<JemaatFormModalProps> = ({
       setTanggalLahir(initialData.tanggalLahir || '1990-01-01');
       setUmur(initialData.umur || calculateAge(initialData.tanggalLahir));
       setGolonganDarah(initialData.golonganDarah || '-');
-      setPendidikan(initialData.pendidikan || 'SMA');
-      setPekerjaan(initialData.pekerjaan || 'Karyawan Swasta');
+      setPendidikan(initialData.pendidikan || '-');
+      setPekerjaan(initialData.pekerjaan || '-');
       setPekerjaanLainnya(initialData.pekerjaanLainnya || '');
       setDisabilitas(initialData.disabilitas || 'Tidak');
       setDisabilitasDetail(initialData.disabilitasDetail || '');
@@ -134,8 +134,8 @@ export const JemaatFormModal: React.FC<JemaatFormModalProps> = ({
       setTanggalLahir('1990-01-01');
       setUmur(calculateAge('1990-01-01'));
       setGolonganDarah('-');
-      setPendidikan('SMA');
-      setPekerjaan('Karyawan Swasta');
+      setPendidikan('-');
+      setPekerjaan('-');
       setPekerjaanLainnya('');
       setDisabilitas('Tidak');
       setDisabilitasDetail('');
@@ -622,7 +622,7 @@ export const JemaatFormModal: React.FC<JemaatFormModalProps> = ({
                   onChange={(e) => setGolonganDarah(e.target.value as GolonganDarah)}
                   className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500"
                 >
-                  <option value="-">- (Belum Tahu)</option>
+                  <option value="-">- Belum Tahu</option>
                   <option value="A">A</option>
                   <option value="B">B</option>
                   <option value="AB">AB</option>
@@ -639,6 +639,7 @@ export const JemaatFormModal: React.FC<JemaatFormModalProps> = ({
                   onChange={(e) => setPendidikan(e.target.value as Pendidikan)}
                   className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500"
                 >
+                  <option value="-">- Belum Tahu</option>
                   <option value="Tidak sekolah">Tidak sekolah</option>
                   <option value="SD">SD</option>
                   <option value="SMP">SMP</option>
@@ -662,6 +663,7 @@ export const JemaatFormModal: React.FC<JemaatFormModalProps> = ({
                   onChange={(e) => setPekerjaan(e.target.value as PekerjaanUtama)}
                   className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500"
                 >
+                  <option value="-">- Belum Tahu</option>
                   <option value="ASN">ASN (PNS / PPPK)</option>
                   <option value="TNI">TNI</option>
                   <option value="POLRI">POLRI</option>

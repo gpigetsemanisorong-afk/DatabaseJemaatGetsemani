@@ -15,6 +15,7 @@ export type JenisKelamin = 'Laki-laki' | 'Perempuan';
 export type GolonganDarah = 'A' | 'B' | 'AB' | 'O' | '-';
 
 export type Pendidikan = 
+  | '-'
   | 'Tidak sekolah'
   | 'SD'
   | 'SMP'
@@ -28,6 +29,7 @@ export type Pendidikan =
   | 'S3';
 
 export type PekerjaanUtama = 
+  | '-'
   | 'ASN'
   | 'TNI'
   | 'POLRI'
