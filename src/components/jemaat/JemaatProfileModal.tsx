@@ -135,7 +135,7 @@ export const JemaatProfileModal: React.FC<JemaatProfileModalProps> = ({
                 {jemaat.nama}
               </h3>
               <p className="text-xs text-zinc-300 font-mono mt-0.5">
-                NIK: {jemaat.nik} · NKK: {jemaat.nkk}
+                NIK: {jemaat.nik || 'Belum dilengkapi'} · NKK: {jemaat.nkk}
               </p>
             </div>
           </div>
@@ -227,10 +227,10 @@ export const JemaatProfileModal: React.FC<JemaatProfileModalProps> = ({
           <div className="bg-slate-50 dark:bg-zinc-900 p-4 rounded-xl border border-slate-200 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
               <span className="text-[10px] uppercase font-bold text-slate-500 dark:text-zinc-400 tracking-wider">
-                Barcode Identitas Anggota
+                {jemaat.nik ? 'Barcode Identitas Anggota (NIK)' : 'Barcode Identitas Keluarga (NKK · NIK belum diisi)'}
               </span>
               <div className="bg-white p-1.5 rounded-lg border border-slate-200 inline-block shadow-2xs">
-                <BarcodeRenderer value={jemaat.nik} height={32} width={1.4} fontSize={10} />
+                <BarcodeRenderer value={jemaat.nik || jemaat.nkk || jemaat.id} height={32} width={1.4} fontSize={10} />
               </div>
             </div>
 

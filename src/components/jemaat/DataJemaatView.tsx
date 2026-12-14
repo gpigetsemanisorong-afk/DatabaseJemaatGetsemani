@@ -67,6 +67,10 @@ export const DataJemaatView: React.FC = () => {
     () => jemaat.filter((j) => j.statusKeanggotaan === 'Dinonaktifkan').length,
     [jemaat]
   );
+  const countBelumNik = useMemo(
+    () => jemaat.filter((j) => !j.nik || !j.nik.trim()).length,
+    [jemaat]
+  );
 
   // Delete confirm state
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -90,6 +94,8 @@ export const DataJemaatView: React.FC = () => {
       let matchStatus = true;
       if (filterStatus === 'akan-mutasi') {
         matchStatus = j.statusMutasi === 'Akan Mutasi';
+      } else if (filterStatus === 'belum-nik') {
+        matchStatus = !j.nik || !j.nik.trim();
       } else if (filterStatus !== 'all') {
         matchStatus = j.statusKeanggotaan === filterStatus;
       }
@@ -311,6 +317,7 @@ export const DataJemaatView: React.FC = () => {
               <option value="Jemaat Tetap">Jemaat Tetap (Aktif)</option>
               <option value="Simpatisan">Simpatisan</option>
               <option value="Dinonaktifkan">⛔ Dinonaktifkan ({countDinonaktifkan})</option>
+              <option value="belum-nik">🪪 Belum Ada NIK ({countBelumNik})</option>
             </select>
           </div>
         </div>
@@ -378,7 +385,13 @@ export const DataJemaatView: React.FC = () => {
                         {j.nama}
                       </button>
                       <div className="text-[11px] font-mono text-slate-500 mt-0.5">
-                        NIK: {j.nik}
+                        {j.nik ? (
+                          <span>NIK: {j.nik}</span>
+                        ) : (
+                          <span className="text-amber-700 bg-amber-50 px-1.5 py-0.2 rounded border border-amber-200/80 font-sans font-medium">
+                            NIK: Belum dilengkapi
+                          </span>
+                        )}
                       </div>
                       {j.statusSosial !== 'Umum' && (
                         <span className="inline-block text-[10px] text-amber-700 bg-amber-50 px-1.5 py-0.2 rounded mt-0.5">

@@ -901,9 +901,16 @@ export async function pushLocalDataToGoogleSheets(db: AppDatabase): Promise<{
 
   // Push Jemaat
   const existingJemaat = await fetchExisting('Jemaat');
-  const existingNiks = new Set(existingJemaat.map((j) => cleanStr(j.NIK || j.nik)));
+  const existingJemaatIds = new Set(
+    existingJemaat.map((j) => cleanStr(j.ID || j.ID_Jemaat || j.id)).filter(Boolean)
+  );
+  const existingNiks = new Set(
+    existingJemaat.map((j) => cleanStr(j.NIK || j.nik)).filter(Boolean)
+  );
   for (const item of db.jemaat) {
-    if (!existingNiks.has(item.nik)) {
+    const alreadyExists =
+      existingJemaatIds.has(item.id) || (Boolean(item.nik) && existingNiks.has(item.nik));
+    if (!alreadyExists) {
       const res = await postActionToAppsScript('ADD', 'Jemaat', item as unknown as Record<string, unknown>);
       if (res.success) pushedCounts.Jemaat += 1;
       else {

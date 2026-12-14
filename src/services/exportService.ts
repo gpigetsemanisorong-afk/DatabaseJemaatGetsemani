@@ -431,7 +431,7 @@ export function downloadJemaatImportTemplate() {
   ];
 
   const guideRows = [
-    { Kolom: 'NIK', Keterangan: 'Wajib 16 digit angka sesuai KTP. Gunakan format Text agar angka 0 tidak hilang.' },
+    { Kolom: 'NIK', Keterangan: 'Opsional (boleh kosong untuk anak-anak / data awal). Jika diisi, harus 16 digit angka KTP. Gunakan format Text agar angka 0 tidak hilang.' },
     { Kolom: 'NKK', Keterangan: 'Nomor Kartu Keluarga (18 karakter). Jika dikosongkan, sistem akan membuatkan NKK otomatis.' },
     { Kolom: 'Jenis Kelamin', Keterangan: 'Isi: Laki-laki atau Perempuan' },
     { Kolom: 'Tanggal Lahir', Keterangan: 'Format YYYY-MM-DD (contoh: 1985-05-12) atau DD/MM/YYYY' },
@@ -494,7 +494,7 @@ export function downloadJemaatEditTemplate(jemaatList: Jemaat[]) {
     },
     {
       Kolom: 'NIK & NKK',
-      Keterangan: 'NIK wajib 16 digit angka. Format sel sudah dikunci sebagai Teks agar angka 0 di depan tetap aman.',
+      Keterangan: 'NIK bersifat opsional (boleh dikosongkan, atau 16 digit angka jika diisi). Format sel sudah dikunci sebagai Teks agar angka 0 di depan tetap aman.',
     },
     {
       Kolom: 'Cara Edit Massal',
@@ -581,7 +581,9 @@ export async function parseJemaatImportFile(
     }
 
     const existingById = new Map(existingJemaat.map((j) => [j.id.trim(), j]));
-    const existingByNik = new Map(existingJemaat.map((j) => [j.nik.trim(), j]));
+    const existingByNik = new Map(
+      existingJemaat.filter((j) => j.nik.trim() !== '').map((j) => [j.nik.trim(), j])
+    );
     const seenInFileIds = new Set<string>();
     const seenInFileNiks = new Set<string>();
     const tempListForNkk: Jemaat[] = [...existingJemaat];
@@ -816,10 +818,14 @@ export async function parseJemaatImportFile(
       let error: string | undefined;
       if (!nama) {
         error = 'Nama Lengkap wajib diisi';
-      } else if (!rawNik || rawNik.length !== 16) {
-        error = `NIK "${rawNik || '(kosong)'}" harus tepat 16 digit angka`;
-      } else if (matchedById && matchedByNik && matchedById.id !== matchedByNik.id) {
+      } else if (rawNik && rawNik.length !== 16) {
+        error = `NIK "${rawNik}" harus tepat 16 digit angka (atau kosongkan jika belum ada)`;
+      } else if (rawNik && matchedById && matchedByNik && matchedById.id !== matchedByNik.id) {
         error = `NIK ${rawNik} sudah digunakan anggota lain (${matchedByNik.nama})`;
+      }
+
+      if (!rawNik) {
+        warnings.push('NIK belum diisi (dapat dilengkapi kemudian)');
       }
 
       const isExistingMatch = Boolean(matchedRecord);

@@ -388,7 +388,7 @@ export const DataKKView: React.FC = () => {
                                 </span>
                               )}
                             </td>
-                            <td className="p-1 font-mono border-r border-slate-900 text-center">{m.nik}</td>
+                            <td className="p-1 font-mono border-r border-slate-900 text-center">{m.nik || '-'}</td>
                             <td className="p-1 text-center border-r border-slate-900">{m.jenisKelamin === 'Laki-laki' ? 'LAKI-LAKI' : 'PEREMPUAN'}</td>
                             <td className="p-1 border-r border-slate-900 uppercase">{m.tempatLahir}</td>
                             <td className="p-1 border-r border-slate-900 font-mono text-center">{m.tanggalLahir}</td>

@@ -132,7 +132,7 @@ export const KartuAnggotaView: React.FC = () => {
     setIsExportingPdf(true);
     await exportElementToPDF(
       'ktp-dukcapil-card',
-      `eKTP_Jemaat_Dukcapil_${activeJemaat.nik}_${activeJemaat.nama.replace(/\s+/g, '_')}`,
+      `eKTP_Jemaat_Dukcapil_${activeJemaat.nik || activeJemaat.id}_${activeJemaat.nama.replace(/\s+/g, '_')}`,
       'p',
       'a4'
     );
@@ -278,7 +278,7 @@ export const KartuAnggotaView: React.FC = () => {
                       )}
                     </div>
                     <div className="text-[11px] font-mono text-slate-500 mt-0.5">
-                      NIK: {item.nik}
+                      NIK: {item.nik || 'Belum dilengkapi'}
                     </div>
                     <div className="text-[10px] text-slate-400">
                       Sektor {item.sektor} ({item.unit}) · {item.wadahKategorial}
@@ -509,7 +509,7 @@ export const KartuAnggotaView: React.FC = () => {
                     NIK
                   </span>
                   <span className="text-base sm:text-lg font-mono font-black tracking-widest text-slate-950">
-                    : {activeJemaat.nik}
+                    : {activeJemaat.nik || '-'}
                   </span>
                 </div>
 

@@ -242,7 +242,7 @@ export const GlobalSearchBar: React.FC<GlobalSearchBarProps> = ({ variant = 'das
                   </div>
 
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-zinc-500 dark:text-zinc-400 mt-1 font-mono">
-                    <span>NIK: {item.nik}</span>
+                    <span>NIK: {item.nik || 'Belum ada'}</span>
                     <span className="text-zinc-300 dark:text-zinc-700">·</span>
                     <span className="text-amber-700 dark:text-amber-400/90 font-semibold">
                       NKK: {item.nkk}

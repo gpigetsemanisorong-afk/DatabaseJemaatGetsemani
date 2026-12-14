@@ -79,7 +79,7 @@ export const SuratResmiModal: React.FC<SuratResmiModalProps> = ({
     const prefix = jenisSurat === 'ATESTASI_PINDAH' ? 'Surat_Atestasi' : 'Surat_Keterangan_Jemaat';
     const ok = await exportElementToPDF(
       'surat-resmi-printable',
-      `${prefix}_${targetJemaat.nama.replace(/\s+/g, '_')}_${targetJemaat.nik}`,
+      `${prefix}_${targetJemaat.nama.replace(/\s+/g, '_')}_${targetJemaat.nik || targetJemaat.id}`,
       'p',
       'a4'
     );
@@ -113,7 +113,7 @@ export const SuratResmiModal: React.FC<SuratResmiModalProps> = ({
                 Generator Surat Resmi Gereja (Otomatis)
               </h3>
               <p className="text-[11px] text-zinc-400">
-                a.n. {targetJemaat.nama} · NIK: {targetJemaat.nik}
+                a.n. {targetJemaat.nama} · NIK: {targetJemaat.nik || 'Belum dilengkapi'}
               </p>
             </div>
           </div>
@@ -267,7 +267,7 @@ export const SuratResmiModal: React.FC<SuratResmiModalProps> = ({
                     <tr>
                       <td className="py-1.5 text-slate-600 font-medium">NIK / NKK</td>
                       <td className="py-1.5 font-mono">
-                        : {targetJemaat.nik} / {targetJemaat.nkk}
+                        : {targetJemaat.nik || '-'} / {targetJemaat.nkk}
                       </td>
                     </tr>
                     <tr>

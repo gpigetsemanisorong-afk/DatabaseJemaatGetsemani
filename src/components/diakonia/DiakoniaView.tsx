@@ -543,7 +543,7 @@ export const DiakoniaView: React.FC = () => {
                               {j.nama}
                             </h4>
                             <p className="text-[11px] text-slate-500 dark:text-zinc-400 font-mono mt-0.5">
-                              NIK: {j.nik} · {j.umur} Thn ({j.jenisKelamin})
+                              NIK: {j.nik || '-'} · {j.umur} Thn ({j.jenisKelamin})
                             </p>
                           </div>
 
@@ -754,7 +754,7 @@ export const DiakoniaView: React.FC = () => {
                         </td>
                         <td className="py-3 px-4">
                           <div className="font-bold text-slate-900">{rec.namaPenerima}</div>
-                          <div className="text-[11px] font-mono text-slate-500">{rec.nikPenerima}</div>
+                          <div className="text-[11px] font-mono text-slate-500">{rec.nikPenerima || '-'}</div>
                         </td>
                         <td className="py-3 px-4 whitespace-nowrap">
                           <span className="font-semibold text-slate-700">{rec.sektor}</span>

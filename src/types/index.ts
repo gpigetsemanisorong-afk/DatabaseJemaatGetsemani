@@ -79,7 +79,7 @@ export type JabatanWadah = 'None' | 'Ketua' | 'Sekretaris' | 'Bendahara' | 'Angg
 
 export interface Jemaat {
   id: string;
-  nik: string; // 16 digits
+  nik: string; // Opsional (16 digit angka jika diisi)
   nkk: string; // 18 chars
   nama: string;
   jenisKelamin: JenisKelamin;
@@ -166,6 +166,7 @@ export type JenisMutasi =
 
 export interface Mutasi {
   id: string;
+  jemaatId?: string;
   tanggalMutasi: string; // YYYY-MM-DD
   nik: string;
   nama: string;

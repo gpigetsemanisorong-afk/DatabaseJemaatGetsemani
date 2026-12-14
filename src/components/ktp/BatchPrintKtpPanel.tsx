@@ -308,7 +308,7 @@ export const BatchPrintKtpPanel: React.FC = () => {
                           )}
                         </div>
                         <div className="text-[10px] font-mono text-slate-500">
-                          {item.nik} · {item.sektor} ({item.unit}) · {item.wadahKategorial}
+                          {item.nik || 'Belum ada NIK'} · {item.sektor} ({item.unit}) · {item.wadahKategorial}
                         </div>
                       </div>
                     </div>
@@ -497,7 +497,7 @@ export const BatchPrintKtpPanel: React.FC = () => {
                         <span className="w-16 text-[7.5px] font-sans font-bold uppercase text-slate-800">
                           NIK
                         </span>
-                        <span className="tracking-wider">: {member.nik}</span>
+                        <span className="tracking-wider">: {member.nik || '-'}</span>
                       </div>
 
                       {/* Body Split */}

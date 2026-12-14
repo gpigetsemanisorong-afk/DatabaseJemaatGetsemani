@@ -57,7 +57,13 @@ export const MutasiView: React.FC = () => {
   } | null>(null);
 
   const handleOpenSurat = (item: Mutasi) => {
-    const matched = jemaat.find((j) => j.nik === item.nik);
+    const matched = jemaat.find((j) =>
+      item.jemaatId
+        ? j.id === item.jemaatId
+        : item.nik
+        ? j.nik === item.nik
+        : j.nama === item.nama && j.nkk === item.nkkLama
+    );
     const targetJemaat: Jemaat = matched || {
       id: item.id,
       nik: item.nik,
@@ -147,6 +153,7 @@ export const MutasiView: React.FC = () => {
     }
 
     const payload: Omit<Mutasi, 'id'> = {
+      jemaatId: selectedJemaat.id,
       tanggalMutasi,
       nik: selectedJemaat.nik,
       nama: selectedJemaat.nama,
@@ -304,7 +311,9 @@ export const MutasiView: React.FC = () => {
 
                     <td className="py-3 px-3.5">
                       <div className="font-semibold text-slate-900">{item.nama}</div>
-                      <div className="text-[11px] font-mono text-slate-500">NIK: {item.nik}</div>
+                      <div className="text-[11px] font-mono text-slate-500">
+                        NIK: {item.nik || 'Belum dilengkapi'}
+                      </div>
                     </td>
 
                     <td className="py-3 px-3.5">
@@ -392,7 +401,7 @@ export const MutasiView: React.FC = () => {
                 >
                   {activeJemaatOptions.map((j) => (
                     <option key={j.id} value={j.id}>
-                      {j.nama} (NIK: {j.nik} - Sektor {j.sektor})
+                      {j.nama} (NIK: {j.nik || 'Belum ada'} - Sektor {j.sektor})
                     </option>
                   ))}
                 </select>
@@ -402,7 +411,7 @@ export const MutasiView: React.FC = () => {
                 <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-1">
                   <div className="font-semibold text-slate-900">{selectedJemaat.nama}</div>
                   <div className="text-slate-600 font-mono text-[11px]">
-                    NIK: {selectedJemaat.nik} · NKK Saat Ini: {selectedJemaat.nkk}
+                    NIK: {selectedJemaat.nik || 'Belum dilengkapi'} · NKK Saat Ini: {selectedJemaat.nkk}
                   </div>
                   <div className="text-slate-500 text-[11px]">
                     Sektor {selectedJemaat.sektor} ({selectedJemaat.unit}) · Hubungan: {selectedJemaat.hubunganKeluarga}

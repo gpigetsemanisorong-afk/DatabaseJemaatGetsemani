@@ -1899,7 +1899,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       updatePendingSyncCount(1);
       addToast('warning', 'Disimpan Lokal (Periksa Sheet Jemaat)', `${newRecord.nama} tersimpan di aplikasi, namun Google Sheet merespon: ${remoteRes.message}`);
     }
-    addAuditLog('TAMBAH_JEMAAT', `Menambahkan data jemaat baru: ${newRecord.nama} (Sektor ${newRecord.sektor}, NIK: ${newRecord.nik})`);
+    addAuditLog('TAMBAH_JEMAAT', `Menambahkan data jemaat baru: ${newRecord.nama} (Sektor ${newRecord.sektor}, NIK: ${newRecord.nik || '-'})`);
     return true;
   };
 
@@ -1927,7 +1927,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       updatePendingSyncCount(1);
       addToast('success', 'Data Diperbarui Lokal', 'Perubahan biodata disimpan di aplikasi.');
     }
-    addAuditLog('EDIT_JEMAAT', `Memperbarui data jemaat: ${updatedTarget?.nama || id} (NIK: ${updatedTarget?.nik})`);
+    addAuditLog('EDIT_JEMAAT', `Memperbarui data jemaat: ${updatedTarget?.nama || id} (NIK: ${updatedTarget?.nik || '-'})`);
     return true;
   };
 
@@ -1945,7 +1945,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
     await postActionToAppsScript('DELETE', 'Jemaat', { id, ID: id, nik: target?.nik, NIK: target?.nik });
     addToast('info', 'Data Dihapus', `Data jemaat ${target?.nama || ''} telah dihapus.`);
-    addAuditLog('HAPUS_JEMAAT', `Menghapus data jemaat: ${target?.nama || id} (NIK: ${target?.nik})`);
+    addAuditLog('HAPUS_JEMAAT', `Menghapus data jemaat: ${target?.nama || id} (NIK: ${target?.nik || '-'})`);
     return true;
   };
 
@@ -1960,7 +1960,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
 
     const existingById = new Map(jemaat.map((j) => [j.id.trim(), j]));
-    const existingByNik = new Map(jemaat.map((j) => [j.nik.trim(), j]));
+    const existingByNik = new Map(
+      jemaat.filter((j) => j.nik.trim() !== '').map((j) => [j.nik.trim(), j])
+    );
     const seenIdsInBatch = new Set<string>();
     const seenNiksInBatch = new Set<string>();
     const nowIso = new Date().toISOString();
@@ -1972,25 +1974,30 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     records.forEach((rawRec, idx) => {
       const { targetId, ...rec } = rawRec;
       const cleanNik = (rec.nik || '').trim();
-      if (!cleanNik) {
+      if (!rec.nama || !rec.nama.trim()) {
         skipped++;
         return;
       }
 
       const matchedById = targetId ? existingById.get(targetId.trim()) : undefined;
-      const matchedByNik = existingByNik.get(cleanNik);
+      const matchedByNik = cleanNik ? existingByNik.get(cleanNik) : undefined;
       const matched = matchedById || matchedByNik;
 
       if (matched) {
-        if (mode === 'skip_existing' || seenIdsInBatch.has(matched.id) || seenNiksInBatch.has(cleanNik)) {
+        if (
+          mode === 'skip_existing' ||
+          seenIdsInBatch.has(matched.id) ||
+          (cleanNik && seenNiksInBatch.has(cleanNik))
+        ) {
           skipped++;
           return;
         }
         seenIdsInBatch.add(matched.id);
-        seenNiksInBatch.add(cleanNik);
+        if (cleanNik) seenNiksInBatch.add(cleanNik);
         toUpdateMap.set(matched.id, {
           ...matched,
           ...rec,
+          nik: cleanNik,
           id: matched.id,
           fotoUrl: rec.fotoUrl || matched.fotoUrl,
           createdAt: matched.createdAt || rec.createdAt || nowIso,
@@ -1999,14 +2006,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         return;
       }
 
-      if (seenNiksInBatch.has(cleanNik)) {
+      if (cleanNik && seenNiksInBatch.has(cleanNik)) {
         skipped++;
         return;
       }
 
-      seenNiksInBatch.add(cleanNik);
+      if (cleanNik) seenNiksInBatch.add(cleanNik);
       toAdd.push({
         ...rec,
+        nik: cleanNik,
         id: `jem-imp-${baseTime}-${idx}`,
         createdAt: rec.createdAt || nowIso,
         updatedAt: nowIso,
@@ -2019,7 +2027,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       addToast(
         'warning',
         'Tidak Ada Perubahan Data',
-        `Semua ${skipped} baris dilewati karena NIK kosong, duplikat, atau sudah terdaftar.`
+        `Semua ${skipped} baris dilewati karena duplikat atau sudah terdaftar.`
       );
       return { added: 0, updated: 0, skipped };
     }
@@ -2178,7 +2186,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     // Update status jemaat terkait
     let updatedJemaatList = [...jemaat];
-    const targetJemaatIndex = updatedJemaatList.findIndex((j) => j.nik === data.nik);
+    const targetJemaatIndex = updatedJemaatList.findIndex((j) => {
+      if (data.jemaatId) return j.id === data.jemaatId;
+      if (data.nik && j.nik === data.nik) return true;
+      return !data.nik && j.nama === data.nama && j.nkk === data.nkkLama;
+    });
 
     if (targetJemaatIndex !== -1) {
       const existing = updatedJemaatList[targetJemaatIndex];

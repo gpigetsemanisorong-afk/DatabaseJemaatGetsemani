@@ -247,9 +247,20 @@ export const JemaatFormModal: React.FC<JemaatFormModalProps> = ({
     e.preventDefault();
     setFormError('');
 
-    if (!nik.trim() || nik.trim().length !== 16 || !/^\d+$/.test(nik.trim())) {
-      setFormError('NIK harus berupa 16 digit angka sesuai standar KTP RI.');
+    const cleanNik = nik.trim();
+    if (cleanNik && (cleanNik.length !== 16 || !/^\d+$/.test(cleanNik))) {
+      setFormError('Jika diisi, NIK harus berupa 16 digit angka sesuai standar KTP RI.');
       return;
+    }
+
+    if (cleanNik) {
+      const duplicateNik = jemaat.find(
+        (j) => j.nik.trim() === cleanNik && j.id !== initialData?.id
+      );
+      if (duplicateNik) {
+        setFormError(`NIK ${cleanNik} sudah terdaftar atas nama ${duplicateNik.nama}.`);
+        return;
+      }
     }
 
     if (!nama.trim()) {
@@ -518,17 +529,19 @@ export const JemaatFormModal: React.FC<JemaatFormModalProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  NIK (16 Digit KTP) <span className="text-rose-500">*</span>
+                  NIK <span className="font-normal text-slate-400">(Opsional · 16 Digit KTP)</span>
                 </label>
                 <input
                   type="text"
                   maxLength={16}
                   value={nik}
                   onChange={(e) => setNik(e.target.value.replace(/\D/g, ''))}
-                  placeholder="Contoh: 9271011504780001"
+                  placeholder="Kosongkan jika belum ada NIK"
                   className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-amber-500"
-                  required
                 />
+                <p className="text-[10px] text-slate-500 mt-1">
+                  Boleh dikosongkan untuk anak-anak / data awal dan dilengkapi kemudian.
+                </p>
               </div>
 
               <div className="md:col-span-2">
