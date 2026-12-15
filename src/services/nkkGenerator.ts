@@ -69,9 +69,9 @@ export function generateNKK(
   if (tanggalLahir) {
     const parts = tanggalLahir.split('-');
     if (parts.length === 3) {
-      const year = parts[0].padStart(4, '0');
-      const month = parts[1].padStart(2, '0');
-      const day = parts[2].padStart(2, '0');
+      const year = parts[0].trim().padStart(4, '0');
+      const month = parts[1].trim().padStart(2, '0');
+      const day = parts[2].trim().padStart(2, '0');
       birthDateCode = `${day}${month}${year}`;
     }
   }
