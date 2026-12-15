@@ -76,9 +76,17 @@ export const DataJemaatView: React.FC = () => {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [targetDeleteJemaat, setTargetDeleteJemaat] = useState<Jemaat | null>(null);
 
-  // Filtered dataset
+  const FAMILY_ROLE_ORDER: Record<Jemaat['hubunganKeluarga'], number> = {
+    'Kepala Keluarga': 1,
+    Pasangan: 2,
+    Anak: 3,
+    Saudara: 4,
+    'Orang Tua': 5,
+  };
+
+  // Filtered dataset sorted by NKK ascending, then family role hierarchy & age
   const filteredJemaat = useMemo(() => {
-    return jemaat.filter((j) => {
+    const matched = jemaat.filter((j) => {
       const q = searchTerm.toLowerCase();
       const matchSearch =
         !searchTerm ||
@@ -101,6 +109,28 @@ export const DataJemaatView: React.FC = () => {
       }
 
       return matchSearch && matchSektor && matchWadah && matchStatus;
+    });
+
+    return matched.sort((a, b) => {
+      // 1. Sort by NKK ascending
+      const nkkCompare = (a.nkk || '').localeCompare(b.nkk || '');
+      if (nkkCompare !== 0) return nkkCompare;
+
+      // 2. Within same NKK, sort by family role hierarchy
+      const rankA = FAMILY_ROLE_ORDER[a.hubunganKeluarga] ?? 99;
+      const rankB = FAMILY_ROLE_ORDER[b.hubunganKeluarga] ?? 99;
+      if (rankA !== rankB) return rankA - rankB;
+
+      // 3. For children / members, sort by age descending (oldest to youngest)
+      const ageDiff = (b.umur || 0) - (a.umur || 0);
+      if (ageDiff !== 0) return ageDiff;
+
+      const birthA = a.tanggalLahir || '9999-12-31';
+      const birthB = b.tanggalLahir || '9999-12-31';
+      const birthDiff = birthA.localeCompare(birthB);
+      if (birthDiff !== 0) return birthDiff;
+
+      return a.nama.localeCompare(b.nama, 'id');
     });
   }, [jemaat, searchTerm, filterSektor, filterWadah, filterStatus]);
 
